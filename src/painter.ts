@@ -550,6 +550,8 @@ export class Painter {
   brushDirty = true;
   /** Most strokes the painter may keep. Where a small brush would need more, it paints with a slightly larger one. */
   maxStrokes = 262144;
+  /** Edge smoothing (MSAA) for the picture under the paint. Takes effect at the next `setSize`. */
+  samples = 4;
   /** Set this to time each part of a frame on the GPU. */
   timer: PassTimer | null = null;
   w = 0;
@@ -630,7 +632,7 @@ export class Painter {
   setSize(w: number, h: number): void {
     w = Math.max(16, Math.round(w * OVER));
     h = Math.max(16, Math.round(h * OVER));
-    if (this.w === w && this.h === h) return;
+    if (this.w === w && this.h === h && this.sceneRT.samples === this.samples) return;
     this.w = w;
     this.h = h;
     for (const t of this.rts) t.dispose();
@@ -641,8 +643,10 @@ export class Painter {
     const rt = (W: number, HH: number, o: THREE.RenderTargetOptions) => new THREE.WebGLRenderTarget(W, HH, o),
       hw = w >> 1,
       hh = h >> 1;
-    this.sceneRT = rt(w, h, f(H, { ...lin, depthBuffer: true, samples: 4 }));
+    this.sceneRT = rt(w, h, f(H, { ...lin, depthBuffer: true, samples: this.samples }));
     this.gRT = rt(w, h, f(THREE.FloatType, { count: 3, depthBuffer: true }));
+    // Only position needs full precision. This makes the target a third smaller.
+    this.gRT.textures[1].type = this.gRT.textures[2].type = H;
     this.ldr = rt(w, h, f(THREE.UnsignedByteType, mip));
     this.tenA = rt(hw, hh, f(H, lin));
     this.tenB = rt(hw, hh, f(H, lin));

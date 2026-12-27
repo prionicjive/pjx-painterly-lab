@@ -14,7 +14,7 @@ Read these when the work touches them:
 - `npm ci`, then `npm run dev` for the lab page.
 - `npm run check` before calling work done (strict type check plus production build). There are no unit tests or linter.
 - `node tools/capture.mjs --out shots/after` saves pictures and prints coverage and slide. Add `--root` with a checkout of `main` for the "before". It needs Playwright; the file's header says how.
-- For frame time, use "Time each pass on this GPU" on the lab page, in desktop Chrome or Edge on a real GPU.
+- For frame time, use "Test the speed on this machine" on the lab page, on a real GPU. Its split by pass needs desktop Chrome or Edge, and is not reliable on Macs.
 - Vercel deploys `main` to https://pjx-painterly-lab.vercel.app.
 
 ## Rules

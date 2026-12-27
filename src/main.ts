@@ -313,7 +313,10 @@ function start(): void {
     camera.fov = camera.aspect < 1 ? 58 : 42;
     camera.updateProjectionMatrix();
   }
-  const ro = new ResizeObserver(() => size());
+  let manual = false; // true while a test drives the frames
+  const ro = new ResizeObserver(() => {
+    if (!manual) size();
+  });
   ro.observe($('stage'));
   size();
   function tick(dt: number) {
@@ -334,59 +337,81 @@ function start(): void {
   }
   const gpu = GpuTimer.create(renderer.getContext() as WebGL2RenderingContext);
   async function measure() {
-    if (!gpu) {
-      say('This browser cannot time the GPU. Desktop Chrome or Edge can.');
-      return;
-    }
     const kept = { ...st },
       keptScene = cur,
       settings = { ...painter.p },
+      samples = painter.samples,
+      { width, height } = canvas,
       button = $<HTMLButtonElement>('measure'),
-      out = $('timings');
-    const one = (scene: SceneName, style: StyleName, size?: number): SpeedCase => ({
-      name: `${NAMES[scene]}, ${style}, size ${size ?? STYLES[style].size}`,
+      out = $('timings'),
+      gl = renderer.getContext(),
+      pixel = new Uint8Array(4);
+    const one = (scene: SceneName, style: StyleName, name = '', change = () => {}): SpeedCase => ({
+      name: `${NAMES[scene]}, ${style}${name && ', ' + name}`,
+      split: !name,
       setup() {
+        st.view = 'strokes';
+        painter.samples = samples;
+        painter.setSize(width, height);
         applyStyle(style);
-        if (size) painter.p.size = size;
+        change();
         pickScene(scene);
       },
     });
     button.disabled = manual = true;
-    st.view = 'strokes';
     st.play = st.drift = true;
     try {
-      const table = await speedTest(
+      const tables = await speedTest(
         [
           one('tabletop', 'Dabs'),
           one('valley', 'Dabs'),
           one('dancers', 'Dabs'),
           one('dancers', 'Swirl'),
-          one('dancers', 'Dabs', 0.6),
+          one('dancers', 'Dabs', 'brush size 0.6', () => (painter.p.size = 0.6)),
+          // The same scene with one thing changed at a time, to show what costs the most.
+          one('dancers', 'Dabs', 'not painted', () => (st.view = 'scene')),
+          one('dancers', 'Dabs', 'no smoothing', () => {
+            painter.samples = 0;
+            painter.setSize(width, height);
+          }),
+          one('dancers', 'Dabs', 'half coverage', () => (painter.p.coverage = 0.5)),
+          one('dancers', 'Dabs', 'half the pixels', () =>
+            painter.setSize(width * Math.SQRT1_2, height * Math.SQRT1_2),
+          ),
+          one('dancers', 'Dabs', 'again, to check for heat'),
         ],
-        gpu,
-        (dt, timed) => {
-          painter.timer = timed ? gpu : null;
-          tick(dt);
+        {
+          frame(dt, timed) {
+            painter.timer = timed ? gpu : null;
+            tick(dt);
+          },
+          finish() {
+            renderer.setRenderTarget(null);
+            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+          },
+          timer: gpu,
+          progress: (text) => (out.textContent = text),
         },
-        (text) => (out.textContent = text),
       );
-      out.textContent = `${renderer.domElement.width} × ${renderer.domElement.height}\n${table}`;
+      out.textContent = `${width} × ${height}\n\n${tables}`;
     } catch (e) {
       out.textContent = (e as Error).message;
     }
     painter.timer = null;
+    painter.samples = samples;
+    painter.setSize(width, height);
     show(keptScene);
     Object.assign(st, kept);
     Object.assign(painter.p, settings);
     painter.brushDirty = true;
     button.disabled = manual = false;
+    size(); // in case the window changed meanwhile
     sync();
   }
   $('measure').onclick = () => void measure();
   let last = 0,
     n = 0,
-    acc = 0,
-    manual = false;
+    acc = 0;
   renderer.setAnimationLoop((t) => {
     if (manual) return;
     const dt = Math.min(0.1, (t - last) / 1000 || 0.016);

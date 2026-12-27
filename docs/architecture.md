@@ -8,7 +8,7 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 |---|---|---|---|
 | 1 | Scene | full, half-float, 4x MSAA | The ordinary lit picture |
 | 2 | `mResolve` | full, 8-bit, mipmapped | Tone-mapped colour (`ldr`). `view: 'scene'` stops here |
-| 3 | `gmat` | full, 3 x 32-bit float RGBA | World position + object id, normal, world motion. Draws the scene's geometry a second time |
+| 3 | `gmat` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal, world motion. Draws the scene's geometry a second time |
 | 4 | `mTensor`, `mBlur` x 2 | half | Edges found in colour, normals and depth, smoothed |
 | 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), amount of detail (`w`) |
 | 6 | `mCount` | 1024 x 512 | How many live strokes sit in each screen cell, for each layer |
@@ -68,7 +68,7 @@ An empty slot tries four random places and starts a stroke at the one that is th
 
 ## Measuring
 
-- `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Time each pass on this GPU" on the lab page.
+- `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most.
 - `tools/capture.mjs` paints fixed scenes in a headless browser, saves pictures, and prints coverage, stroke counts and the slide score. It rewrites shader text to measure bare canvas, so it can break when the last lines of `mUnder` or `mStroke` change.
 
 ## The lab page

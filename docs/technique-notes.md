@@ -37,6 +37,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 | Ballroom, 1.0 | 1.5 / 0.4% | 59,000 / 77,000 | 14.0 / 18.4 |
 
 - The old pool was already slightly short at size 1. Filling it adds about 30% more paint there, and three times as much at 0.6. GPU cost of that is not measured yet.
+- A 15-inch MacBook Air (M5) needs far more than the 16.7 ms that 60 fps allows at 1718 x 1222. The first test gave 38-44 ms for Dabs and 87 ms for Swirl, but it added up GPU timer queries that are not reliable on Apple GPUs. Treat those as rough until the reworked test is run there.
 - Swirl shades each pixel about twice as often as Dabs, because its strokes are longer.
 
 ## Ideas, not yet tried
