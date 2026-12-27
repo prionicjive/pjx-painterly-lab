@@ -15,7 +15,6 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 - Pure post-processing (anisotropic Kuwahara) looks good in stills, but its texture slides over surfaces in motion.
 - Slide score, 0 = moves with the surface, 1 = stays put on the screen: post-processing 1.00, brushstrokes 0.00-0.02. This is from `tools/capture.mjs`, which tracks paint relief as the camera swings. The first prototype's scores (0.90-0.97 and 0.37-0.53) came from another method and do not compare.
-- Both take about 3-4 ms a frame at 1084 x 860 on an RTX 4080, before the pool was enlarged. That figure came from another method. Laptop timings are below.
 
 ## Known weak spots
 
@@ -41,30 +40,37 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Frame time
 
-27 December 2026, 15-inch MacBook Air (M5), 1718 x 1222, from the lab page's speed test.
+27 December 2026, from the lab page's speed test. The laptop is a 15-inch MacBook Air (M5) at 1718 x 1222. The desktop has an RTX 4080 and ran at 1914 x 1097, the same number of pixels.
 
-| Whole frame | ms | Frames a second |
+| Whole frame, ms (frames a second) | M5 laptop | RTX 4080 |
 |---|---|---|
-| Tabletop, Dabs | 11.8 | 84 |
-| Valley, Dabs | 11.5 | 87 |
-| Ballroom, Dabs | 12.5 | 80 |
-| Ballroom, Swirl | 21.1 | 47 |
-| Ballroom, Dabs, brush size 0.6 | 19.0 | 53 |
-| Ballroom, not painted | 1.9 | 526 |
-| Ballroom, Dabs, no smoothing | 11.4 | 88 |
-| Ballroom, Dabs, half coverage | 8.6 | 116 |
-| Ballroom, Dabs, half the pixels | 8.8 | 114 |
+| Tabletop, Dabs | 11.8 (84) | 2.5 (408) |
+| Valley, Dabs | 11.5 (87) | 2.7 (376) |
+| Ballroom, Dabs | 12.5 (80) | 2.6 (390) |
+| Ballroom, Swirl | 21.1 (47) | 4.4 (229) |
+| Ballroom, Dabs, brush size 0.6 | 19.0 (53) | 4.1 (243) |
+| Ballroom, not painted | 1.9 (526) | 0.5 (1905) |
+| Ballroom, Dabs, no smoothing | 11.4 (88) | 2.5 (404) |
+| Ballroom, Dabs, half coverage | 8.6 (116) | 1.9 (537) |
+| Ballroom, Dabs, half the pixels | 8.8 (114) | 2.0 (513) |
 
-- Painting costs about 10.6 ms. The strokes are most of it: halving their number saves 3.9 ms.
-- Halving the pixels saves only 3.7 ms, so a good part of the cost is per stroke, not per pixel.
-- Dropping MSAA saves about 1 ms.
-- Swirl and small brushes miss 60 fps (16.7 ms) here. The enlarged pool has not been timed on the RTX 4080.
+| RTX 4080 by pass, GPU ms | Scene | Surfaces | Flow | Update strokes | Draw strokes | Finish |
+|---|---|---|---|---|---|---|
+| Tabletop, Dabs | 0.35 | 0.24 | 0.10 | 0.11 | 1.50 | 0.02 |
+| Valley, Dabs | 0.39 | 0.32 | 0.10 | 0.09 | 1.64 | 0.02 |
+| Ballroom, Dabs | 0.33 | 0.26 | 0.12 | 0.11 | 1.60 | 0.03 |
+| Ballroom, Swirl | 0.36 | 0.27 | 0.11 | 0.13 | 3.32 | 0.02 |
+
+- Drawing strokes is about two thirds of a Dabs frame and four fifths of a Swirl frame. Nothing else is worth optimising first.
+- Updating strokes takes about 0.1 ms, so moving that to compute shaders would not make frames noticeably faster.
+- The laptop takes four to five times as long as the desktop, so it sets the limit. Swirl and small brushes miss 60 fps (16.7 ms) there.
+- Halving the pixels saves less than a third on both, so a good part of the cost is per stroke, not per pixel.
 
 ## Ideas, not yet tried
 
 - Finer strokes for faces and small shapes.
 - Fuller layering. Three brush sizes are already drawn broad to fine; choosing where each belongs is still crude.
-- Port to WebGPU, using compute shaders to update strokes.
+- Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.
 
 ## References
 
