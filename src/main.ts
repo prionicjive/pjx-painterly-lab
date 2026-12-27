@@ -395,7 +395,7 @@ function start(): void {
     const kept = { ...st },
       keptScene = cur,
       settings = { ...painter.p },
-      samples = painter.samples,
+      { samples, skipHidden } = painter,
       { width, height } = canvas,
       button = $<HTMLButtonElement>('measure'),
       out = $('timings');
@@ -405,6 +405,7 @@ function start(): void {
       setup() {
         st.view = 'strokes';
         painter.samples = samples;
+        painter.skipHidden = skipHidden;
         painter.setSize(width, height);
         applyStyle(style);
         change();
@@ -429,6 +430,17 @@ function start(): void {
           one('dancers', 'Dabs'),
           one('dancers', 'Swirl'),
           one('dancers', 'Dabs', 'brush size 0.6', () => (painter.p.size = 0.6)),
+          // How much skipping buried paint saves, and whether the fine brush is worth including.
+          ...[0, 2].flatMap((n) => {
+            const name = n ? `only ${n} brushes hide paint` : 'buried paint drawn too';
+            return [
+              one('dancers', 'Swirl', name, () => (painter.skipHidden = n)),
+              one('dancers', 'Dabs', 'brush size 0.6, ' + name, () => {
+                painter.p.size = 0.6;
+                painter.skipHidden = n;
+              }),
+            ];
+          }),
           // The same scene with one thing changed at a time, to show what costs the most.
           one('dancers', 'Dabs', 'not painted', () => (st.view = 'scene')),
           one('dancers', 'Dabs', 'no smoothing', () => {
@@ -466,6 +478,7 @@ function start(): void {
     }
     painter.timer = null;
     painter.samples = samples;
+    painter.skipHidden = skipHidden;
     painter.setSize(width, height);
     show(keptScene);
     Object.assign(st, kept);

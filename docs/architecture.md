@@ -13,13 +13,21 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 | 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), which brush belongs here (`w`, 0 to 3) |
 | 6 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
 | 7 | `mUpdate` | the pool, 3 targets | Moves, ages, removes and creates strokes |
-| 8 | `mUnder` | full, 2 targets | Toned canvas under the paint, with alpha 0 |
-| 9 | `mStroke` | full, 2 targets | Every stroke as a bent ribbon, blended into colour and paint height. Alpha ends up as how much of the pixel is painted |
-| 10 | `mFinish` | screen | Relief lighting, canvas weave, saturation, warmth |
+| 8 | `mNear` | full, 2 x 32-bit float | Distance and object id: all a stroke needs to know per pixel, in a quarter of the space |
+| 9 | `mUnder` | full, 2 targets | Toned canvas under the paint, with alpha 0 |
+| 10 | `mCore` | the same, depth only | How high the solid paint reaches in each pixel. See below |
+| 11 | `mStroke` | the same | Every stroke as a bent ribbon, blended into colour and paint height. Alpha ends up as how much of the pixel is painted |
+| 12 | `mFinish` | screen | Relief lighting, canvas weave, saturation, warmth |
 
-`view: 'post'` swaps 6-9 for `mKuw` (anisotropic Kuwahara) and `mPost` (bristle texture). `'compare'` runs both routes, so it costs more than either.
+`view: 'post'` swaps 6-11 for `mKuw` (anisotropic Kuwahara) and `mPost` (bristle texture). `'compare'` runs both routes, so it costs more than either.
 
 "Full" is 1.07 times the visible size on each side (`OVER`), so strokes can enter from outside the frame.
+
+### Skipping buried paint
+
+About 17 strokes lie on each pixel in Dabs and 40 in Swirl, but only the last few show. A stroke's place in the pool sets its depth, later ones nearer. `mCore` draws the three broader brushes topmost first and writes depth only where the paint is fully solid. `mStroke` then paints in the usual order, and the depth test throws away everything below that before its shader runs. The picture is the same as without it, to within rounding.
+
+`mCore` and `mStroke` share their shader text and uniforms, and `CORE` marks what differs. Both must place a stroke's edges and decide its alpha in the same way. `painter.skipHidden` sets how many brushes take part (3), and 0 turns it off.
 
 ## A stroke
 
@@ -60,7 +68,7 @@ A new stroke also gets a shape (round, flat, dragged or smeared: the four rows o
 - **Layer rows** are `this.rows`, passed to every shader that uses the GLSL `LAYER` snippet. Set them only through `resizePool`, which also sets the instance counts.
 - **Layer sizes** are `SIZES`, which the `LAYER` snippet passes to the shaders. `SPACING` has to match them.
 - **`SHARE`** is how much of the picture each layer has slots for. If a picture wants more, that layer thins out evenly over the one below it. Raising it costs time for every slot.
-- **Two ribbons** draw the strokes: 8 segments for the broad and medium rows, 4 for the fine and finest.
+- **Four ribbons** draw the strokes, one per layer. `bend` gives each 8, 4 or 2 segments by its usual length: over 45 px, over 15 px, or less, before `unit`.
 - **Count grid**: `CELL` gives the layers 256, 256, 512 and 1024 columns of a 2048 x 512 target.
 - **Pool size**: full coverage wants about four strokes per cell, and a cell is `(2 * spacing)^2` pixels. `SPARE` adds room because `mUpdate` lets a cell hold 1.6 times its share, and new strokes start only in empty slots. Change them together.
 - **Object ids** are per mesh. All copies in an `InstancedMesh` share one.
@@ -89,7 +97,7 @@ There is no sky: everything has id 1. The slow flow in quiet areas is fixed to t
 ## Measuring
 
 - `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most.
-- `tools/capture.mjs` paints fixed scenes in a headless browser, saves pictures, and prints coverage, stroke counts and the slide score. It rewrites shader text to measure bare canvas, so it can break when the last lines of `mUnder` or `mStroke` change.
+- `tools/capture.mjs` paints fixed scenes in a headless browser, saves pictures, and prints coverage, stroke counts and the slide score. It counts `layers` with `skipHidden` at 0. It rewrites shader text to measure bare canvas, so it can break when the last lines of `mUnder` or `mStroke` change.
 
 ## The lab page
 

@@ -107,10 +107,14 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
   const shot = () => renderer.domElement.toDataURL('image/png');
   const read = (target, texture = 0) => {
     const { width: w, height: h } = target,
-      half = target.textures[texture].type === THREE.HalfFloatType,
-      raw = half ? new Uint16Array(w * h * 4) : new Float32Array(w * h * 4);
-    renderer.readRenderTargetPixels(target, 0, 0, w, h, raw, undefined, texture);
-    return half ? Float32Array.from(raw, THREE.DataUtils.fromHalfFloat) : raw;
+      gl = renderer.getContext(),
+      px = new Float32Array(w * h * 4);
+    renderer.setRenderTarget(target); // three.js itself refuses to read targets with one channel
+    gl.readBuffer(gl.COLOR_ATTACHMENT0 + texture);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, px);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    renderer.setRenderTarget(null);
+    return px;
   };
   const out = { shots: {} };
 
@@ -147,11 +151,14 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
       normal[0].replace(/o0=vec4\([^;]*;/, 'o0=vec4(0.);'),
       normal[1].replace('o0=vec4(c*a,a);', 'o0=vec4(.01,0.,0.,0.);'),
     );
+    const { skipHidden } = painter;
+    painter.skipHidden = 0; // count hidden paint too
     lab.tick(0);
     const px = read(painter.paint);
     let sum = 0;
     for (let i = 0; i < px.length; i += 4) sum += px[i];
     out.layers = +((sum / (px.length / 4)) * 100).toFixed(1);
+    painter.skipHidden = skipHidden;
     paint(...normal);
 
     const pool = read(painter.state[0]),
