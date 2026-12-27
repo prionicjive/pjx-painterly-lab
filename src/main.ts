@@ -4,6 +4,8 @@ import { Painter, STYLES, type StyleName, type View } from './painter';
 import { dancers, tabletop, valley, type LabScene } from './scenes';
 import { CREDITS, MODEL_NAMES, Models, type ModelName } from './models';
 import { GpuTimer } from './gpu-timer';
+import { FrameReader } from './frame-reader';
+import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
 import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
 
@@ -34,7 +36,14 @@ const SLIDERS: [SliderKey, string, number, number][] = [
   ['coverage', 'Coverage', 0.15, 1.3],
   ['repaint', 'Restlessness', 0, 2],
 ];
-const st: { view: View; scene: SceneName | ModelName | ''; style: StyleName; split: number; drift: boolean; play: boolean } = {
+const st: {
+  view: View;
+  scene: SceneName | ModelName | '';
+  style: StyleName;
+  split: number;
+  drift: boolean;
+  play: boolean;
+} = {
   view: 'strokes',
   scene: 'tabletop',
   style: 'Dabs',
@@ -59,13 +68,17 @@ function start(): void {
     ctl = new OrbitControls(camera, canvas);
   ctl.enableDamping = true;
   ctl.maxPolarAngle = 1.62;
+  const outside = new OutsidePainter(renderer, painter, new FrameReader(renderer));
   let cur: LabScene,
+    shared: Outside | null = null, // a window being painted instead of `cur`
+    manual = false, // true while a test drives the frames
     asked = 0, // counts requests, so that a slow download cannot replace a later choice
     time = 0,
     spin = 1,
     az0 = 0;
 
   function show(d: LabScene) {
+    setShared(null);
     cur = d;
     time = 0;
     camera.position.set(...d.eye);
@@ -79,6 +92,37 @@ function start(): void {
     painter.repaint();
     say('');
   }
+  /** Paint this window, or go back to the scene. */
+  function setShared(next: Outside | null) {
+    if (next === shared) return;
+    shared?.close();
+    shared = next;
+    ctl.enabled = !next;
+    outside.reader.reset();
+    painter.repaint();
+    size();
+    say('');
+  }
+  async function share() {
+    if (shared) {
+      setShared(null);
+      return sync();
+    }
+    const mine = ++asked;
+    try {
+      const next = await Outside.share((it) => {
+        if (shared !== it) return;
+        setShared(null);
+        sync();
+      });
+      if (mine !== asked) next?.close();
+      else if (next) setShared(next);
+    } catch (e) {
+      if (mine === asked) say('Could not share that window. ' + (e as Error).message);
+    }
+    sync();
+  }
+  $('share').onclick = () => void share();
   const models = new Models(renderer);
   async function pickModel(k: ModelName) {
     const mine = ++asked;
@@ -174,13 +218,9 @@ function start(): void {
       st.view = k;
     },
   );
-  buttons('scene', NAMES, () => st.scene, pickScene);
-  buttons(
-    'model',
-    MODEL_NAMES,
-    () => st.scene,
-    (k) => void pickModel(k),
-  );
+  const onShow = () => (shared ? '' : st.scene);
+  buttons('scene', NAMES, onShow, pickScene);
+  buttons('model', MODEL_NAMES, onShow, (k) => void pickModel(k));
   const applyStyle = (k: StyleName) => {
     st.style = k;
     Object.assign(painter.p, STYLES[k], { coverage: 1, repaint: 0 });
@@ -230,12 +270,15 @@ function start(): void {
   const bar = $('bar'),
     setSplit = (x: number) => {
       st.split = Math.min(0.97, Math.max(0.03, x));
-      bar.style.left = st.split * 100 + '%';
+      // A shared window rarely fills the stage, so the divider follows the picture.
+      const s = $('stage').getBoundingClientRect(),
+        c = canvas.getBoundingClientRect();
+      bar.style.left = c.left - s.left + st.split * c.width + 'px';
     };
   bar.onpointerdown = (e) => bar.setPointerCapture(e.pointerId);
   bar.onpointermove = (e) => {
     if (bar.hasPointerCapture(e.pointerId)) {
-      const r = $('stage').getBoundingClientRect();
+      const r = canvas.getBoundingClientRect();
       setSplit((e.clientX - r.left) / r.width);
     }
   };
@@ -250,7 +293,10 @@ function start(): void {
     synced.forEach((x) => x.sync());
     $('drift').setAttribute('aria-pressed', String(st.drift));
     $('play').setAttribute('aria-pressed', String(st.play));
-    $('credit').textContent = CREDITS[st.scene as ModelName] ?? '';
+    $('credit').textContent = CREDITS[onShow() as ModelName] ?? '';
+    $('share').textContent = shared ? 'Stop painting the window' : 'Paint a window or screen';
+    $('share').setAttribute('aria-pressed', String(!!shared));
+    $<HTMLButtonElement>('drift').disabled = $<HTMLButtonElement>('play').disabled = !!shared;
     const c = st.view === 'compare';
     bar.hidden = $('tagL').hidden = $('tagR').hidden = !c;
   }
@@ -259,10 +305,18 @@ function start(): void {
   setSplit(st.split);
   pickScene('tabletop');
   function size() {
-    const r = $('stage').getBoundingClientRect(),
-      k = Math.min(devicePixelRatio, 2, Math.sqrt(2.1e6 / (r.width * r.height || 1))),
-      w = Math.round(r.width * k),
-      h = Math.round(r.height * k);
+    const r = $('stage').getBoundingClientRect();
+    let { width, height } = r;
+    const a = shared ? shared.width / shared.height : 0;
+    if (a > 0) {
+      width = Math.min(width, height * a);
+      height = width / a;
+    }
+    canvas.style.width = width + 'px';
+    canvas.style.height = height + 'px';
+    const k = Math.min(devicePixelRatio, 2, Math.sqrt(MOST_PIXELS / (width * height || 1))),
+      w = Math.round(width * k),
+      h = Math.round(height * k);
     if (w < 16 || h < 16) return;
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
@@ -270,14 +324,19 @@ function start(): void {
     camera.aspect = w / h;
     camera.fov = camera.aspect < 1 ? 58 : 42;
     camera.updateProjectionMatrix();
+    setSplit(st.split);
   }
-  let manual = false; // true while a test drives the frames
   const ro = new ResizeObserver(() => {
     if (!manual) size();
   });
   ro.observe($('stage'));
   size();
   function tick(dt: number) {
+    if (shared) {
+      if (!manual && shared.reshaped()) size();
+      outside.paint(shared, dt, st.view, st.split, manual);
+      return;
+    }
     if (st.play) time += dt;
     cur.tick(time);
     if (st.drift) {
@@ -293,17 +352,52 @@ function start(): void {
     ctl.update();
     painter.render(cur.scene, camera, dt, st.view, st.split);
   }
+  const finish = () => {
+    const gl = renderer.getContext();
+    renderer.setRenderTarget(null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  };
+  /** Time painting the shared window, with the brush as it is. */
+  async function measureShared(it: Outside) {
+    const button = $<HTMLButtonElement>('measure'),
+      out = $('timings'),
+      view = st.view,
+      setup = () => {
+        st.view = 'strokes';
+        painter.repaint();
+      };
+    button.disabled = manual = true;
+    try {
+      const tables = await speedTest([{ name: `Your window, ${st.style}`, split: true, setup }], {
+        frame(dt, timed) {
+          if (shared !== it) throw new Error('The window was closed during the test. Please try again.');
+          painter.timer = outside.reader.timer = timed ? gpu : null;
+          tick(dt);
+        },
+        finish,
+        timer: gpu,
+        progress: (text) => (out.textContent = text),
+      });
+      out.textContent = `${canvas.width} × ${canvas.height}, brush size ${painter.p.size}\n\n${tables}\n\nThis is painting alone. The window drawing itself and the browser capturing it are extra.`;
+    } catch (e) {
+      out.textContent = (e as Error).message;
+    }
+    painter.timer = outside.reader.timer = null;
+    if (st.view === 'strokes') st.view = view;
+    button.disabled = manual = false;
+    size();
+    sync();
+  }
   const gpu = GpuTimer.create(renderer.getContext() as WebGL2RenderingContext);
   async function measure() {
+    if (shared) return measureShared(shared);
     const kept = { ...st },
       keptScene = cur,
       settings = { ...painter.p },
       samples = painter.samples,
       { width, height } = canvas,
       button = $<HTMLButtonElement>('measure'),
-      out = $('timings'),
-      gl = renderer.getContext(),
-      pixel = new Uint8Array(4);
+      out = $('timings');
     const timed = (title: string, start: () => void, style: StyleName, name = '', change = () => {}): SpeedCase => ({
       name: `${title}, ${style}${name && ', ' + name}`,
       split: !name,
@@ -318,7 +412,7 @@ function start(): void {
     });
     const one = (scene: SceneName, style: StyleName, name?: string, change?: () => void) =>
       timed(NAMES[scene], () => pickScene(scene), style, name, change);
-    button.disabled = manual = true;
+    button.disabled = $<HTMLButtonElement>('share').disabled = manual = true;
     st.play = st.drift = true;
     asked++; // a model still downloading must not appear halfway through
     try {
@@ -341,9 +435,7 @@ function start(): void {
             painter.setSize(width, height);
           }),
           one('dancers', 'Dabs', 'half coverage', () => (painter.p.coverage = 0.5)),
-          one('dancers', 'Dabs', 'half the pixels', () =>
-            painter.setSize(width * Math.SQRT1_2, height * Math.SQRT1_2),
-          ),
+          one('dancers', 'Dabs', 'half the pixels', () => painter.setSize(width * Math.SQRT1_2, height * Math.SQRT1_2)),
           ...ready.map(({ k, scene }) =>
             timed(
               MODEL_NAMES[k],
@@ -361,10 +453,7 @@ function start(): void {
             painter.timer = timed ? gpu : null;
             tick(dt);
           },
-          finish() {
-            renderer.setRenderTarget(null);
-            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-          },
+          finish,
           timer: gpu,
           progress: (text) => (out.textContent = text),
         },
@@ -380,14 +469,15 @@ function start(): void {
     Object.assign(st, kept);
     Object.assign(painter.p, settings);
     painter.brushDirty = true;
-    button.disabled = manual = false;
+    button.disabled = $<HTMLButtonElement>('share').disabled = manual = false;
     size(); // in case the window changed meanwhile
     sync();
   }
   $('measure').onclick = () => void measure();
   let last = 0,
     n = 0,
-    acc = 0;
+    acc = 0,
+    arrived = 0; // the shared window's count when the counter last changed
   renderer.setAnimationLoop((t) => {
     if (manual) return;
     const dt = Math.min(0.1, (t - last) / 1000 || 0.016);
@@ -397,6 +487,11 @@ function start(): void {
     if (++n === 40) {
       $('fps').textContent =
         Math.round(n / acc) + ' frames a second at ' + renderer.domElement.width + ' × ' + renderer.domElement.height;
+      if (shared) {
+        $('fps').textContent +=
+          `. ${Math.round(Math.max(0, shared.arrived - arrived) / acc)} new pictures a second arriving from the window`;
+        arrived = shared.arrived;
+      } else arrived = 0;
       n = acc = 0;
     }
   });
@@ -417,6 +512,9 @@ function start(): void {
         sync,
         models,
         show,
+        get shared() {
+          return shared;
+        },
         hold: (v: boolean) => {
           manual = v;
         },

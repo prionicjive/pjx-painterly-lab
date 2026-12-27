@@ -82,7 +82,7 @@ An empty slot tries four random places and starts a stroke at the one that is th
 
 There is no sky: everything has id 1. The slow flow in quiet areas is fixed to the screen here, not the world.
 
-`Blinkers` cuts a real scene down to picture, depth or motion as a `painter.filter`, for comparisons. `frames.html` (`src/frames.ts`) is the page that paints a shared window, video or picture.
+`Blinkers` cuts a real scene down to picture, depth or motion as a `painter.filter`, for comparisons. `src/outside.ts` gets a shared window, video or picture and paints it. The lab page uses it for "Paint a window or screen", and `frames.html` (`src/frames.ts`) also takes videos and compares what each input adds.
 
 ## Measuring
 
