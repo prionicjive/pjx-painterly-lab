@@ -17,7 +17,7 @@ Started 27 December 2026. Reasons marked "expected" have not been measured.
 ## Next: larger work
 
 - **Paint like a painter.** Lost and found edges, colour mixing between neighbouring strokes, deliberate light and shadow colour, and accents placed last. This is what would make the look distinctive.
-- **Harder test scenes.** Real characters, foliage, textured rooms, transparency and photographs. The current scenes are all smooth primitives, so they flatter the effect.
+- **Harder test scenes. Started.** Six ready-made models are on the lab page: a scanned face, a walking knight, flowers in glass, a chess set, a street and a lantern at night. Still missing: a realistic face with open eyes, a textured room, and dense foliage.
 - **Fast motion.** Shorter strokes or stretched births on fast limbs, and motion tracking for morph targets.
 - **Quality levels.** Adjust stroke count and resolution to hold a frame time on laptops and phones.
 - **Drop-in package.** `dispose()`, a small public API and a minimal example.

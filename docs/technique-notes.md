@@ -18,7 +18,8 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Known weak spots
 
-- Fast-moving limbs get ragged.
+- Fast-moving limbs get ragged, and leave a rim of bare canvas behind them.
+- Lines thinner than the finest brush break into dashes, and things seen through glass break up.
 - Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
 ## Stroke measurements
@@ -79,6 +80,23 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Updating strokes takes about 0.1 ms, so moving that to compute shaders would not make frames noticeably faster.
 - The laptop took four to five times as long as the desktop, so it sets the limit. Swirl (52 fps) and small brushes (58) still miss 60 fps (16.7 ms) there.
 - Halving the pixels saves less than a third on both, so a good part of the cost is per stroke, not per pixel.
+
+## Ready-made models
+
+27 December 2026, `tools/capture.mjs`, Dabs, 480 x 270, brush size 1, scene and camera moving. The models are in `public/models`, with nothing tuned in the painter for them. They have not been timed on a real GPU.
+
+| Model, what it tests | Bare canvas | Strokes | Layers | Slide |
+|---|---|---|---|---|
+| Portrait: a scanned face, one strong side light | 0.2% | 69,000 | 17.2 | 0.00 |
+| Knight: a cartoon face, walking | 0.5% | 78,000 | 16.6 | 0.00 |
+| Flowers: thin stems, cut-out leaves, glass, light from behind | 0.1% | 85,000 | 17.0 | 0.00 |
+| Chess: many small shiny shapes, low sun | 0.0% | 100,000 | 18.6 | 0.00 |
+| Tokyo: dense street, lettering, wires | 0.1% | 95,000 | 17.2 | 0.03 |
+| Lantern: night, one lamp | 0.2% | 65,000 | 16.4 | 0.02 |
+
+- Holds up: the face stays recognisable, with eyelids, nose, lips and the shadow edge intact. The knight's eyes, the chess pieces and the night scene read clearly too. The scanned face has closed eyes, so a realistic open eye is still untested.
+- Breaks: wires turn into dashes, small lettering is lost, and stems behind glass break up, because glass is painted as a solid surface with the picture on it.
+- Breaks in motion: the walking knight's legs and sword get ragged, and a rim of bare toned canvas shows where something has just moved away from the background.
 
 ## Ideas, not yet tried
 

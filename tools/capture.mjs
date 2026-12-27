@@ -4,6 +4,7 @@
 //
 //   node tools/capture.mjs --out shots/after
 //   node tools/capture.mjs --root ../other-checkout --out shots/before
+//   node tools/capture.mjs --scenes portrait,knight,flowers,chess,tokyo,lantern --out shots/models
 //   node tools/capture.mjs --scenes dancers --size 0.6 --style Knife --width 1280 --height 720
 //
 // Printed for each scene, while the scene and camera move:
@@ -72,7 +73,9 @@ async function measure({ scene, style, size, view, width, height }) {
   await new Promise((r) => setTimeout(r, 200)); // let the page's own resize settle first
   st.view = view;
   document.getElementById('style-' + style).click();
-  lab.pickScene(scene);
+  // An older checkout has no ready-made models.
+  if (lab.pickModel && document.getElementById('model-' + scene)) await lab.pickModel(scene);
+  else lab.pickScene(scene);
   if (size) painter.p.size = size;
   renderer.setSize(width, height, false);
   painter.setSize(width, height);
