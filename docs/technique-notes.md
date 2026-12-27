@@ -18,9 +18,8 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Known weak spots
 
-- Small faces turn to mush at the default brush size.
 - Fast-moving limbs get ragged.
-- Every part of the picture gets the same brush size, near or far, so nothing stands out.
+- Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
 ## Stroke measurements
 
@@ -37,6 +36,21 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 - The old pool was already slightly short at size 1. Filling it adds about 30% more paint there, and three times as much at 0.6.
 - Swirl shades each pixel about twice as often as Dabs, because its strokes are longer.
+
+## Brush size by detail
+
+27 December 2026, same tool and settings, brush size 1. "Before" is three brushes with fine strokes on every edge; "after" adds a finest brush for small shapes and thins the medium one in quiet areas.
+
+| Scene | Bare canvas, before / after | Strokes, before / after | Layers, before / after |
+|---|---|---|---|
+| Tabletop | 0.3 / 0.2% | 70,000 / 92,000 | 18.5 / 18.3 |
+| Valley | 0.2 / 0.2% | 80,000 / 105,000 | 19.1 / 19.2 |
+| Ballroom | 0.4 / 0.4% | 77,000 / 99,000 | 18.4 / 18.0 |
+
+- Heads, hands, flower stems and the teapot handle now keep their shape, still and moving. Slide stays at 0.00-0.01.
+- What separates a small shape from an edge is edges in several directions close together. Edge strength alone cannot: it marks every long silhouette and fold too.
+- There are about 30% more strokes, but no more paint on each pixel. Fine strokes now use 10 points instead of 18, so there are fewer points to work out in total. The effect on frame time is not measured yet; the timings below are from before this change.
+- A flat picture works too, from colour edges alone, but fewer places count as small shapes (5% of the picture, against 20% for the same view in 3D).
 
 ## Frame time
 
@@ -68,8 +82,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Ideas, not yet tried
 
-- Finer strokes for faces and small shapes.
-- Fuller layering. Three brush sizes are already drawn broad to fine; choosing where each belongs is still crude.
+- Broader strokes with distance, so the background gives way to the subject.
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.
 
 ## References

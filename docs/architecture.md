@@ -10,8 +10,8 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 | 2 | `mResolve` | full, 8-bit, mipmapped | Tone-mapped colour (`ldr`). `view: 'scene'` stops here |
 | 3 | `gmat` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal, world motion. Draws the scene's geometry a second time |
 | 4 | `mTensor`, `mBlur` x 2 | half | Edges found in colour, normals and depth, smoothed |
-| 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), amount of detail (`w`) |
-| 6 | `mCount` | 1024 x 512 | How many live strokes sit in each screen cell, for each layer |
+| 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), which brush belongs here (`w`, 0 to 3) |
+| 6 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
 | 7 | `mUpdate` | the pool, 3 targets | Moves, ages, removes and creates strokes |
 | 8 | `mUnder` | full, 2 targets | Toned canvas under the paint, with alpha 0 |
 | 9 | `mStroke` | full, 2 targets | Every stroke as a bent ribbon, blended into colour and paint height. Alpha ends up as how much of the pixel is painted |
@@ -23,7 +23,7 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 
 ## A stroke
 
-The pool is a texture 256 slots wide, ping-ponged each frame. `fitPool` gives each brush size enough rows for the picture, brush size and coverage, and `resizePool` carries living strokes over when that changes. At 16:9 it holds about 96,000 slots at size 1 and 230,000 at size 0.6. If a brush would need more than `maxStrokes` (262,144), the painter uses a slightly larger brush instead of leaving gaps.
+The pool is a texture 256 slots wide, ping-ponged each frame. `fitPool` gives each brush size enough rows for the picture, brush size and coverage, and `resizePool` carries living strokes over when that changes. At 16:9 it holds about 115,000 slots at size 1 and 261,000 at size 0.6. If a brush would need more than `maxStrokes` (262,144), the painter uses a slightly larger brush instead of leaving gaps.
 
 | Target | xyz | w |
 |---|---|---|
@@ -35,11 +35,14 @@ Rows set the brush size, and slots are drawn in row order, so broad strokes alwa
 
 | Layer | Rows | Width | Where |
 |---|---|---|---|
-| Broad | first | 36 px | Everywhere |
-| Medium | middle | 18 px | Everywhere, slightly denser in detail |
-| Fine | last | 9 px | Only where `flow.w` shows detail |
+| Broad | first | 45 px | Everywhere |
+| Medium | second | 18 px | One fifth in quiet areas, full by `flow.w` = 1 |
+| Fine | third | 9 px | From `flow.w` = 1, full at 2: edges and folds |
+| Finest | last | 4.5 px | From `flow.w` = 2, full at 3: small shapes |
 
-Widths are before the size setting and `unit` (visible height / 800). They are pixels on screen, so near and far objects get the same brush.
+Widths are before the size setting and `unit` (visible height / 800). They are pixels on screen, so a shape gets finer strokes when it looks small, whatever its real size.
+
+`mFlow` chooses the brush. The strength of nearby edges in colour, normals and depth gives 0 to 2. The last step, to 3, needs a small shape: edges running in several directions within a window about 64 px wide. That is the smaller eigenvalue of the smoothed tensor, which is near zero along a single straight edge or fold. The window scales with the brush size.
 
 Each step, a stroke:
 
@@ -52,8 +55,10 @@ An empty slot tries four random places and starts a stroke at the one that is th
 ## Constants that depend on each other
 
 - **Layer rows** are `this.rows`, passed to every shader that uses the GLSL `LAYER` snippet. Set them only through `resizePool`, which also sets the instance counts.
-- **Layer sizes** (1, 0.5, 0.25) appear in both `mUpdate` and `mStroke`. `SPACING` has to match them.
-- **Count grid**: `CELL` gives layers 256, 256 and 512 columns of a 1024 x 512 target. A fourth layer needs new offsets.
+- **Layer sizes** are `SIZES`, which the `LAYER` snippet passes to the shaders. `SPACING` has to match them.
+- **`SHARE`** is how much of the picture each layer has slots for. If a picture wants more, that layer thins out evenly over the one below it. Raising it costs time for every slot.
+- **Two ribbons** draw the strokes: 8 segments for the broad and medium rows, 4 for the fine and finest.
+- **Count grid**: `CELL` gives the layers 256, 256, 512 and 1024 columns of a 2048 x 512 target.
 - **Pool size**: full coverage wants about four strokes per cell, and a cell is `(2 * spacing)^2` pixels. `SPARE` adds room because `mUpdate` lets a cell hold 1.6 times its share, and new strokes start only in empty slots. Change them together.
 - **Object ids** are per mesh. All copies in an `InstancedMesh` share one.
 
