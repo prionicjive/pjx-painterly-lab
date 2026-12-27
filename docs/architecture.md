@@ -29,7 +29,7 @@ The pool is a texture 256 slots wide, ping-ponged each frame. `fitPool` gives ea
 |---|---|---|
 | `s0` | World position | Life: 0 empty, 0 to 1 growing or full, below 0 lifting off |
 | `s1` | Colour | Random seed |
-| `s2` | Direction along the surface, in the world | Random |
+| `s2` | Direction along the surface, in the world | Shape and size, as (shape + size) / 4 |
 
 Rows set the brush size, and slots are drawn in row order, so broad strokes always go under fine ones:
 
@@ -53,6 +53,8 @@ Each step, a stroke:
 
 An empty slot tries four random places and starts a stroke at the one that is thinnest.
 
+A new stroke also gets a shape (round, flat, dragged or smeared: the four rows of the `mBrush` texture) and a size, from `make` in `mUpdate`, and keeps both for life. `variety` sets how far they differ. Both even out as `flow.w` goes from 0.9 to 2.2, so shapes with detail are painted as before.
+
 ## Constants that depend on each other
 
 - **Layer rows** are `this.rows`, passed to every shader that uses the GLSL `LAYER` snippet. Set them only through `resizePool`, which also sets the instance counts.
@@ -71,6 +73,18 @@ An empty slot tries four random places and starts a stroke at the one that is th
 - Lines, points and sprites leave no surface data, so whatever is behind them carries the strokes.
 - For a mesh with several materials, only the first one's side and alpha cut-out are used.
 - There is no `dispose()` yet.
+
+## Painting a finished picture
+
+`Painter.render()` turns a scene into a `Frame` (picture, position, normal, motion) and calls `paintFrame()`. `FrameReader` (`src/frame-reader.ts`) makes a `Frame` from a picture alone, so the painter can work on a game window or a video:
+
+1. **Motion.** Each picture is compared with the last, coarse to fine, at up to about 300 pixels high. `MATCH` finds each pixel's move and how firmly the picture fixes it. `SPREAD` lets neighbours of similar colour settle on one, so an edge's missing direction is filled in by other edges. A supplied motion texture skips this.
+2. **Place.** `LIFT` puts the picture on a flat sheet one unit from the camera, or at its true distance if depth is supplied. Positions are in the camera's own space, so camera movement is just more motion. The spin comes from how supplied motion varies between neighbouring pixels, and is zero when the motion was guessed.
+3. **Edges.** There are no object ids, so `byColour` makes strokes stop where the picture's colour changes.
+
+There is no sky: everything has id 1. The slow flow in quiet areas is fixed to the screen here, not the world.
+
+`Blinkers` cuts a real scene down to picture, depth or motion as a `painter.filter`, for comparisons. `src/outside.ts` gets a shared window, video or picture and paints it. The lab page uses it for "Paint a window or screen", and `frames.html` (`src/frames.ts`) also takes videos and compares what each input adds.
 
 ## Measuring
 

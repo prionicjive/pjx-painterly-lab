@@ -40,6 +40,9 @@ main {
 }
 canvas {
   display: block;
+  position: absolute;
+  inset: 0;
+  margin: auto;
   width: 100%;
   height: 100%;
   cursor: grab;
@@ -233,4 +236,23 @@ input[type='range'] {
   aside {
     border: 0;
   }
+}
+canvas.fit {
+  object-fit: contain;
+  cursor: default;
+}
+.note {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+a {
+  color: inherit;
+}
+#rate {
+  margin: 0 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

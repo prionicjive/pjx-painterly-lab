@@ -5,8 +5,12 @@
 //   node tools/capture.mjs --out shots/after
 //   node tools/capture.mjs --root ../other-checkout --out shots/before
 //   node tools/capture.mjs --scenes portrait,knight,flowers,chess,tokyo,lantern --out shots/models
-//   node tools/capture.mjs --set marks=1,sizes=1 --out shots/varied
+//   node tools/capture.mjs --set variety=0 --out shots/alike
 //   node tools/capture.mjs --scenes dancers --size 0.6 --style Knife --width 1280 --height 720
+//   node tools/capture.mjs --given picture --out shots/picture
+//
+// `--given` hides the scene from the painter: `picture` leaves only the finished picture, `depth` adds its depth, and
+// `motion` adds both depth and motion. `scene`, the default, hides nothing.
 //
 // Printed for each scene, while the scene and camera move:
 //   slots     share of the stroke pool in use, by layer (broad / medium / fine / finest)
@@ -14,6 +18,8 @@
 //   layers    how many strokes lie on each pixel, on average
 //   bare      share of the picture where strokes cover less than half, in the last frame and the worst of eight
 //   slide     0 = paint texture moves with the surface, 1 = it stays put on the screen
+//   follows   how closely the paint on a surface matches itself four frames earlier, 1 = unchanged
+//   motion    with `--given picture` or `depth`: how far the motion found is from the truth, in pixels
 //   slip      how far strokes on moving, rigid parts point from where the surface carried them, in degrees after 1/6 s:
 //             the median, the worst tenth, and the share that swapped ends. The camera is still. Ballroom shows it best.
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -31,6 +37,7 @@ const { values: arg } = parseArgs({
     size: { type: 'string' },
     set: { type: 'string', default: '' },
     view: { type: 'string', default: 'strokes' },
+    given: { type: 'string', default: 'scene' },
     width: { type: 'string', default: '640' },
     height: { type: 'string', default: '360' },
   },
@@ -60,6 +67,7 @@ async function capture(scene) {
     set: Object.fromEntries(arg.set.split(',').filter(Boolean).map((x) => [x.split('=')[0], +x.split('=')[1]])),
     size: arg.size ? +arg.size : null,
     view: arg.view,
+    given: arg.given,
     width: +arg.width,
     height: +arg.height,
   });
@@ -71,7 +79,7 @@ async function capture(scene) {
 }
 
 // Runs in the page.
-async function measure({ scene, style, size, set, view, width, height }) {
+async function measure({ scene, style, size, set, view, given, width, height }) {
   const { lab } = window,
     { renderer, painter, camera, ctl, st, THREE } = lab;
   lab.hold(true);
@@ -87,6 +95,14 @@ async function measure({ scene, style, size, set, view, width, height }) {
   painter.setSize(width, height);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+
+  let blinkers = null;
+  if (given !== 'scene') {
+    const { Blinkers, FrameReader } = await import('/src/frame-reader.ts');
+    blinkers = new Blinkers(renderer, new FrameReader(renderer));
+    blinkers.given = given;
+    painter.filter = blinkers.filter;
+  }
 
   const shot = () => renderer.domElement.toDataURL('image/png');
   const read = (target, texture = 0) => {
@@ -125,9 +141,12 @@ async function measure({ scene, style, size, set, view, width, height }) {
       lab.tick(1 / 24);
       seen.push(bare());
     }
-    out.bare = ((seen.at(-1) * 100).toFixed(1) + '% worst ' + (Math.max(...seen) * 100).toFixed(1) + '%');
+    out.bare = (seen.at(-1) * 100).toFixed(1) + '% worst ' + (Math.max(...seen) * 100).toFixed(1) + '%';
 
-    paint(normal[0].replace(/o0=vec4\([^;]*;/, 'o0=vec4(0.);'), normal[1].replace('o0=vec4(c*a,a);', 'o0=vec4(.01,0.,0.,0.);'));
+    paint(
+      normal[0].replace(/o0=vec4\([^;]*;/, 'o0=vec4(0.);'),
+      normal[1].replace('o0=vec4(c*a,a);', 'o0=vec4(.01,0.,0.,0.);'),
+    );
     lab.tick(0);
     const px = read(painter.paint);
     let sum = 0;
@@ -142,6 +161,29 @@ async function measure({ scene, style, size, set, view, width, height }) {
       if (pool[i * 4 + 3] !== 0) live[rows.findLastIndex((r) => i / 256 >= r)]++;
     out.slots = live.map((n, i) => Math.round((n / (rows[i + 1] - rows[i]) / 256) * 100)).join(' / ') + '%';
     out.strokes = live.reduce((a, b) => a + b, 0);
+  }
+  if (given === 'picture' || given === 'depth') {
+    lab.tick(1 / 24);
+    const found = blinkers.reader.found,
+      a = read(found),
+      truth = read(blinkers.target, 1),
+      off = [],
+      moved = [];
+    for (let y = 0; y < found.height; y++)
+      for (let x = 0; x < found.width; x++) {
+        const at = (n, m, k) => Math.floor(((n + 0.5) * m) / k),
+          j = (at(y, painter.h, found.height) * painter.w + at(x, painter.w, found.width)) * 4,
+          i = (y * found.width + x) * 4;
+        off.push(Math.hypot(a[i] - truth[j], a[i + 1] - truth[j + 1]));
+        moved.push(Math.hypot(truth[j], truth[j + 1]));
+      }
+    const pick = (v, q) => +v.sort((p, q) => p - q)[Math.floor(v.length * q)].toFixed(2);
+    out.motion = {
+      typical: pick(off, 0.5),
+      worstTenth: pick(off, 0.9),
+      trueTypical: pick(moved, 0.5),
+      trueTenth: pick(moved, 0.9),
+    };
   }
   for (let i = 0; i < 4; i++) {
     lab.tick(1 / 24);
@@ -208,13 +250,26 @@ async function measure({ scene, style, size, set, view, width, height }) {
     const VP = snapshot().VP,
       { w, h } = painter,
       vec = (a, i) => new THREE.Vector3(a[i], a[i + 1], a[i + 2]);
+    const OWN = camera.projectionMatrix.clone();
+    OWN.elements[0] /= 1.07;
+    OWN.elements[5] /= 1.07;
     const look = () => {
       const poses = new Map();
       lab.cur.scene.traverse((o) => {
         if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh) poses.set(painter.ids.get(o), o.matrixWorld.clone());
       });
       const [life, seed, dir] = [0, 1, 2].map((k) => read(painter.state[0], k));
-      return { poses, life, seed, dir, pos: read(painter.gRT), nor: read(painter.gRT, 1) };
+      const pos = read(painter.gRT),
+        own = life.slice();
+      // With `--given`, strokes live in the camera's own space. Put each at the true point it covers.
+      if (blinkers)
+        for (let i = 0; i < life.length; i += 4) {
+          const q = vec(own, i).applyMatrix4(OWN),
+            x = Math.floor((q.x * 0.5 + 0.5) * w),
+            y = Math.floor((q.y * 0.5 + 0.5) * h);
+          if (x >= 0 && y >= 0 && x < w && y < h) life.set(pos.subarray((y * w + x) * 4, (y * w + x) * 4 + 3), i);
+        }
+      return { poses, life, own, seed, dir, pos, nor: read(painter.gRT, 1) };
     };
     // The surface seen where P is drawn, if P lies on it.
     const under = (seen, P) => {
@@ -226,20 +281,24 @@ async function measure({ scene, style, size, set, view, width, height }) {
         return null;
       return { id: seen.pos[i + 3], N: vec(seen.nor, i) };
     };
-    const onScreen = (P, T) => {
-      const p = new THREE.Vector4(...P, 1).applyMatrix4(VP),
-        t = new THREE.Vector4(...T, 0).applyMatrix4(VP);
+    const onScreen = (P, T, M = VP) => {
+      const p = new THREE.Vector4(...P, 1).applyMatrix4(M),
+        t = new THREE.Vector4(...T, 0).applyMatrix4(M);
       return Math.atan2((t.y - (p.y / p.w) * t.w) * h, (t.x - (p.x / p.w) * t.w) * w);
     };
     // Versions before strokes turned with their surface keep a doubled screen angle instead of a world direction.
-    const world = painter.m.mUpdate.fragmentShader.includes('vec3 along('),
-      angle = (s, i) => Math.atan2(s.dir[i + 1], s.dir[i]) / 2,
+    const world = !blinkers && painter.m.mUpdate.fragmentShader.includes('vec3 along('),
+      angle = (s, i) =>
+        blinkers ? onScreen(vec(s.own, i), vec(s.dir, i), OWN) : Math.atan2(s.dir[i + 1], s.dir[i]) / 2,
       right = new THREE.Vector3(),
       up = new THREE.Vector3();
     camera.matrixWorld.extractBasis(right, up, new THREE.Vector3());
     const heading = (s, i, P, N) => {
       if (world) return vec(s.dir, i);
-      const t = right.clone().multiplyScalar(Math.cos(angle(s, i))).addScaledVector(up, Math.sin(angle(s, i))),
+      const t = right
+          .clone()
+          .multiplyScalar(Math.cos(angle(s, i)))
+          .addScaledVector(up, Math.sin(angle(s, i))),
         eye = camera.position.clone().sub(P).normalize();
       return t.addScaledVector(eye, -t.dot(N) / Math.max(eye.dot(N), 0.05));
     };

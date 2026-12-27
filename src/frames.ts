@@ -1,0 +1,259 @@
+// The "Paint any window" page. It paints a shared window, a video or a picture from pixels alone. Its test scene can also
+// hand the painter depth, motion or everything, to show what each one adds.
+import * as THREE from 'three';
+import { Blinkers, FrameReader, type Given } from './frame-reader';
+import { GpuTimer } from './gpu-timer';
+import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
+import { Painter, STYLES, type StyleName, type View } from './painter';
+import { dancers } from './scenes';
+import { speedTest, type SpeedCase } from './speed-test';
+import './style.css';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const say = (t: string) => {
+  $('msg').hidden = !t;
+  $('msg').textContent = t;
+};
+const GIVEN: Record<Given, string> = {
+  picture: 'Picture only',
+  depth: 'Plus depth',
+  motion: 'Plus motion',
+  scene: 'Full scene',
+};
+function start(): void {
+  const canvas = $<HTMLCanvasElement>('c');
+  let renderer: THREE.WebGLRenderer, painter: Painter;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    painter = new Painter(renderer);
+  } catch (e) {
+    say('This needs WebGL 2 with float textures. ' + (e as Error).message);
+    return;
+  }
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const reader = new FrameReader(renderer),
+    outside = new OutsidePainter(renderer, painter, reader),
+    blinkers = new Blinkers(renderer, reader),
+    camera = new THREE.PerspectiveCamera(42, 1, 0.05, 250),
+    test = dancers();
+  painter.filter = blinkers.filter;
+  painter.scale = test.scale;
+  let source: Outside | null = null,
+    view: View = 'strokes',
+    style: StyleName = 'Dabs',
+    time = 0,
+    manual = false;
+
+  function size(): void {
+    const box = $('stage').getBoundingClientRect(),
+      dpr = Math.min(devicePixelRatio, 2);
+    let w = box.width * dpr,
+      h = box.height * dpr;
+    if (source) {
+      const a = source.width / source.height;
+      if (!(a > 0)) return;
+      if (w / h > a) w = h * a;
+      else h = w / a;
+    }
+    const k = Math.min(1, Math.sqrt(MOST_PIXELS / (w * h || 1)));
+    w = Math.round(w * k);
+    h = Math.round(h * k);
+    if (w < 16 || h < 16 || (w === canvas.width && h === canvas.height)) return;
+    renderer.setSize(w, h, false);
+    painter.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+
+  function tick(dt: number): void {
+    if (source) {
+      if (!manual && source.reshaped()) size();
+      outside.paint(source, dt, view, 0.5, manual); // the speed test looks for motion in every frame, new or not
+      return;
+    }
+    time += dt;
+    test.tick(time);
+    // Swing the camera gently from side to side.
+    const at = new THREE.Vector3(...test.at),
+      eye = new THREE.Vector3(...test.eye).sub(at).applyAxisAngle(camera.up, Math.sin(time * 0.25) * test.swing);
+    camera.position.copy(at).add(eye);
+    camera.lookAt(at);
+    camera.updateMatrixWorld();
+    painter.render(test.scene, camera, dt, view);
+  }
+
+  // Sources
+  function use(next: Outside | null): void {
+    source?.close();
+    source = next;
+    $('givenBox').hidden = !!next;
+    $('test').setAttribute('aria-pressed', String(!next));
+    reader.reset();
+    painter.repaint();
+    size();
+    say('');
+  }
+  $('share').onclick = async () => {
+    try {
+      const next = await Outside.share((it) => {
+        if (source === it) use(null);
+      });
+      if (next) use(next);
+    } catch (e) {
+      say('Could not share that window. ' + (e as Error).message);
+    }
+  };
+  const file = $<HTMLInputElement>('file');
+  file.onchange = async () => {
+    const f = file.files?.[0];
+    file.value = '';
+    if (!f) return;
+    try {
+      use(await Outside.open(f));
+    } catch (e) {
+      say('Could not open that file. (' + ((e as Error).message || 'unknown format') + ')');
+    }
+  };
+  $('test').onclick = () => use(null);
+
+  // Controls
+  function pick<K extends string>(id: string, names: Partial<Record<K, string>>, first: K, set: (k: K) => void): void {
+    const all = (Object.entries(names) as [K, string][]).map(([k, name]) => {
+      const b = document.createElement('button');
+      b.textContent = name;
+      b.id = id + '-' + k;
+      b.setAttribute('aria-pressed', String(k === first));
+      b.onclick = () => {
+        for (const o of all) o.setAttribute('aria-pressed', String(o === b));
+        set(k);
+      };
+      return b;
+    });
+    $(id).replaceChildren(...all);
+  }
+  const setGiven = (g: Given) => {
+    blinkers.given = g;
+    reader.reset();
+    painter.repaint(); // strokes are kept in another space
+  };
+  const setStyle = (k: StyleName) => {
+    style = k;
+    Object.assign(painter.p, STYLES[k]);
+    $<HTMLInputElement>('size').value = String(painter.p.size);
+    painter.brushDirty = true;
+    painter.repaint();
+  };
+  pick('given', GIVEN, blinkers.given, setGiven);
+  pick<View>('view', { strokes: 'Painted', scene: 'Original' }, 'strokes', (v) => (view = v));
+  pick<StyleName>('style', { Dabs: 'Dabs', Swirl: 'Swirl', Knife: 'Knife', Dry: 'Dry' }, style, setStyle);
+  $<HTMLInputElement>('size').value = String(painter.p.size);
+  $<HTMLInputElement>('size').oninput = (e) => (painter.p.size = +(e.target as HTMLInputElement).value);
+  $('full').onclick = () => void $('stage').requestFullscreen();
+
+  const gpu = GpuTimer.create(renderer.getContext() as WebGL2RenderingContext);
+  $('measure').onclick = async () => {
+    const button = $<HTMLButtonElement>('measure'),
+      out = $('timings'),
+      gl = renderer.getContext(),
+      shared = source, // time this if there is one, with the brush as it is; otherwise the test scene
+      kept = { view, style, given: blinkers.given, size: painter.p.size };
+    button.disabled = manual = true;
+    const one = (name: string, change: () => void): SpeedCase => ({
+      name,
+      split: true,
+      setup() {
+        view = 'strokes';
+        setStyle('Dabs');
+        change();
+        time = 0;
+      },
+    });
+    try {
+      const show = (name: string): SpeedCase => ({
+        name,
+        split: true,
+        setup() {
+          view = 'strokes';
+          reader.reset();
+          painter.repaint();
+        },
+      });
+      const tables = await speedTest(
+        shared
+          ? [show('Painted')]
+          : [
+              ...(Object.keys(GIVEN) as Given[]).map((g) => one(GIVEN[g], () => setGiven(g))),
+              one('Not painted', () => (view = 'scene')),
+            ],
+        {
+          frame(dt, timed) {
+            if (source !== shared) throw new Error('The picture was closed during the test. Please try again.');
+            painter.timer = reader.timer = timed ? gpu : null;
+            tick(dt);
+          },
+          finish() {
+            renderer.setRenderTarget(null);
+            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+          },
+          timer: gpu,
+          progress: (t) => (out.textContent = t),
+        },
+      );
+      const what = shared
+        ? `Your picture (${shared.width} × ${shared.height}), ${style}, size ${kept.size}`
+        : 'Ballroom, Dabs';
+      out.textContent = `${what}, painted at ${canvas.width} × ${canvas.height}\n\n${tables}`;
+      if (shared)
+        out.textContent +=
+          '\n\nThis is painting alone. The game drawing itself and the browser capturing it are extra.';
+    } catch (e) {
+      out.textContent = (e as Error).message;
+    }
+    painter.timer = reader.timer = null;
+    view = kept.view;
+    if (!shared) {
+      setStyle(kept.style);
+      painter.p.size = kept.size;
+      $<HTMLInputElement>('size').value = String(kept.size);
+      setGiven(kept.given);
+    }
+    button.disabled = manual = false;
+    size();
+  };
+
+  new ResizeObserver(() => {
+    if (!manual) size();
+  }).observe($('stage'));
+  use(null);
+  let last = 0,
+    since = 0,
+    painted = 0,
+    arrived = 0; // the source's count when the live counter last changed
+  renderer.setAnimationLoop((t) => {
+    const dt = Math.min(0.1, (t - last) / 1000 || 0.016);
+    last = t;
+    if (manual) {
+      since = t;
+      painted = 0;
+      arrived = source?.arrived ?? 0;
+      return;
+    }
+    tick(dt);
+    painted++;
+    if (t - since < 1000) return;
+    const rate = (n: number) => Math.round((n * 1000) / (t - since));
+    $('rate').textContent =
+      (source?.video ? `${rate(Math.max(0, source.arrived - arrived))} new pictures a second arriving. ` : '') +
+      `Painting ${rate(painted)} times a second.`;
+    since = t;
+    painted = 0;
+    arrived = source?.arrived ?? 0;
+  });
+  // Handle for stepping frames in tests. Only on a local server.
+  if (location.hostname === 'localhost')
+    Object.assign(window, {
+      frames: { THREE, renderer, painter, reader, blinkers, camera, tick, hold: (v: boolean) => (manual = v) },
+    });
+}
+start();
