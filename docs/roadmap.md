@@ -19,6 +19,7 @@ Started 27 December 2026. Reasons marked "expected" have not been measured.
 - **Paint like a painter.** Lost and found edges, colour mixing between neighbouring strokes, deliberate light and shadow colour, and accents placed last. This is what would make the look distinctive.
 - **Harder test scenes.** Real characters, foliage, textured rooms, transparency and photographs. The current scenes are all smooth primitives, so they flatter the effect.
 - **Fast motion.** Shorter strokes or stretched births on fast limbs, and motion tracking for morph targets.
+- **Paint any game.** It works from the screen alone, but paint slips on plain areas. See "Painting from a finished picture" in the technique notes. Next: time it on real GPUs, then try a plug-in for one engine, which can supply motion vectors and paint before the score bar and menus are drawn.
 - **Quality levels.** Adjust stroke count and resolution to hold a frame time on laptops and phones.
 - **Drop-in package.** `dispose()`, a small public API and a minimal example.
 - **WebGPU port.** Not for speed: updating strokes, the part compute shaders suit, is only about 0.1 ms on an RTX 4080. Revisit it to fit projects that use `WebGPURenderer`. The shaders would need rewriting.

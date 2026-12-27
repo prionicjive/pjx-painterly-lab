@@ -52,6 +52,25 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - There are about 30% more strokes, but no more paint on each pixel. Fine strokes now use 10 points instead of 18, so there are fewer points to work out in total. On the M5 laptop, frames got 5-9% faster; see below.
 - A flat picture works too, from colour edges alone, but fewer places count as small shapes (5% of the picture, against 20% for the same view in 3D).
 
+## Painting from a finished picture
+
+27 December 2026, `tools/capture.mjs --given ...`, Dabs, 480 x 270. The painter is told less and less about the same scene. "Follows" is how closely the paint on a surface matches itself four frames earlier as the camera swings (1 = unchanged). "Slide" is as above.
+
+| The painter gets | Ballroom, follows / slide | Tabletop, follows / slide | Valley, follows / slide |
+|---|---|---|---|
+| Full scene | 0.48 / 0.01 | 0.56 / 0.00 | 0.54 / 0.00 |
+| Picture, depth and motion | 0.38 / 0.00 | 0.37 / 0.00 | 0.25 / 0.00 |
+| Picture and depth | 0.07 / 0.08 | 0.11 / 0.60 | 0.14 / 0.09 |
+| Picture only | 0.10 / 0.00 | 0.13 / 0.42 | 0.22 / 0.00 |
+
+- A still looks nearly the same from the picture alone. Colour edges are enough to steer strokes and choose brushes. The canvas stays covered (0.1-0.3% bare).
+- Motion is what is missed. Without it, the painter has to guess motion by comparing pictures, and plain areas (walls, a tabletop, water) give it nothing to compare. The paint there slips.
+- The guess was typically 0.2-0.6 pixels a frame off, and 0.9-1.5 in the worst tenth, where the true motion was typically 0.7-1.1. These scenes are nearly untextured, so they are hard cases for it.
+- Depth without motion does not help. A game that hands over motion vectors gets most of the way to the full scene.
+- With low `follows`, slide says little: it only compares two weak matches.
+- A real game works: 190 frames of FreeDoom, painted from its screen alone. The score bar and weapon get painted too, and small text becomes unreadable.
+- Nothing here has been timed on a real GPU yet. The "Test the speed" button on `frames.html` does that.
+
 ## Frame time
 
 27 December 2026, from the lab page's speed test. The laptop is a 15-inch MacBook Air (M5) at 1718 x 1222. The desktop has an RTX 4080 and ran at 1914 x 1097, the same number of pixels. "After" is with brush size by detail, above. The desktop has not been timed since, so both its tables are from before.

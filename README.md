@@ -12,6 +12,8 @@ npm run check    # what to run before pushing
 ## Layout
 
 - `src/painter.ts`: the renderer. It reads only colour, world position, normal and surface motion, so scenes need no setup.
+- `src/frame-reader.ts`: paints from a finished picture instead of a scene, by finding its motion.
+- `src/frames.ts`, `frames.html`: the page that paints a game window, a video or a picture.
 - `src/scenes.ts`: ordinary test scenes with no paint-specific code.
 - `src/gpu-timer.ts`, `src/speed-test.ts`: GPU time for each part of a frame.
 - `tools/capture.mjs`: pictures and measurements for before-and-after comparisons.

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Paint any window</title>
+    <meta name="description" content="Paints a game window, a video or a picture live, from its pixels alone." />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700&family=Gloock&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main>
+      <section id="stage">
+        <canvas id="c" class="fit" aria-label="Painted picture"></canvas>
+        <div id="msg" role="status" hidden></div>
+      </section>
+      <aside>
+        <h1>Paint any window</h1>
+        <p>Paints from finished pictures, with no 3D scene. Try a running game, a video or a photo.</p>
+        <fieldset>
+          <legend>Source</legend>
+          <div class="pick">
+            <button id="share" style="grid-column: 1/-1">Paint a window or screen</button>
+            <label class="file" title="Open a video or a picture"
+              >Open a file<input type="file" id="file" accept="video/*,image/*" aria-label="Open a video or a picture"
+            /></label>
+            <button id="test">Test scene</button>
+          </div>
+          <p class="note" id="hint">
+            For a game, run it in a window beside this one or on a second screen. This page stops painting while it is
+            covered.
+          </p>
+        </fieldset>
+        <fieldset id="givenBox">
+          <legend>What the painter gets</legend>
+          <div class="pick" id="given"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Show</legend>
+          <div class="pick" id="view"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Brush</legend>
+          <div class="pick" id="style"></div>
+          <label class="s">Brush size<input type="range" id="size" min="0.6" max="2.5" step="0.01" /></label>
+        </fieldset>
+        <fieldset>
+          <div class="pick"><button id="full" style="grid-column: 1/-1">Fill the screen</button></div>
+        </fieldset>
+        <fieldset>
+          <legend>Speed</legend>
+          <div class="pick"><button id="measure" style="grid-column: 1/-1">Test the speed on this machine</button></div>
+          <pre id="timings" role="status" tabindex="0" aria-label="Timing results"></pre>
+        </fieldset>
+        <p><a href="/">Back to the scene lab</a></p>
+      </aside>
+    </main>
+    <script type="module" src="/src/frames.ts"></script>
+  </body>
+</html>

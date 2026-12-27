@@ -5,6 +5,10 @@
 //   node tools/capture.mjs --out shots/after
 //   node tools/capture.mjs --root ../other-checkout --out shots/before
 //   node tools/capture.mjs --scenes dancers --size 0.6 --style Knife --width 1280 --height 720
+//   node tools/capture.mjs --given picture --out shots/picture
+//
+// `--given` hides the scene from the painter: `picture` leaves only the finished picture, `depth` adds its depth, and
+// `motion` adds both depth and motion. `scene`, the default, hides nothing.
 //
 // Printed for each scene, while the scene and camera move:
 //   slots     share of the stroke pool in use, by layer (broad / medium / fine / finest)
@@ -12,6 +16,8 @@
 //   layers    how many strokes lie on each pixel, on average
 //   bare      share of the picture where strokes cover less than half, in the last frame and the worst of eight
 //   slide     0 = paint texture moves with the surface, 1 = it stays put on the screen
+//   follows   how closely the paint on a surface matches itself four frames earlier, 1 = unchanged
+//   motion    with `--given picture` or `depth`: how far the motion found is from the truth, in pixels
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -26,6 +32,7 @@ const { values: arg } = parseArgs({
     style: { type: 'string', default: 'Dabs' },
     size: { type: 'string' },
     view: { type: 'string', default: 'strokes' },
+    given: { type: 'string', default: 'scene' },
     width: { type: 'string', default: '640' },
     height: { type: 'string', default: '360' },
   },
@@ -54,6 +61,7 @@ async function capture(scene) {
     style: arg.style,
     size: arg.size ? +arg.size : null,
     view: arg.view,
+    given: arg.given,
     width: +arg.width,
     height: +arg.height,
   });
@@ -65,7 +73,7 @@ async function capture(scene) {
 }
 
 // Runs in the page.
-async function measure({ scene, style, size, view, width, height }) {
+async function measure({ scene, style, size, view, given, width, height }) {
   const { lab } = window,
     { renderer, painter, camera, ctl, st, THREE } = lab;
   lab.hold(true);
@@ -78,6 +86,14 @@ async function measure({ scene, style, size, view, width, height }) {
   painter.setSize(width, height);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+
+  let blinkers = null;
+  if (given !== 'scene') {
+    const { Blinkers, FrameReader } = await import('/src/frame-reader.ts');
+    blinkers = new Blinkers(renderer, new FrameReader(renderer));
+    blinkers.given = given;
+    painter.filter = blinkers.filter;
+  }
 
   const shot = () => renderer.domElement.toDataURL('image/png');
   const read = (target, texture = 0) => {
@@ -116,9 +132,12 @@ async function measure({ scene, style, size, view, width, height }) {
       lab.tick(1 / 24);
       seen.push(bare());
     }
-    out.bare = ((seen.at(-1) * 100).toFixed(1) + '% worst ' + (Math.max(...seen) * 100).toFixed(1) + '%');
+    out.bare = (seen.at(-1) * 100).toFixed(1) + '% worst ' + (Math.max(...seen) * 100).toFixed(1) + '%';
 
-    paint(normal[0].replace(/o0=vec4\([^;]*;/, 'o0=vec4(0.);'), normal[1].replace('o0=vec4(c*a,a);', 'o0=vec4(.01,0.,0.,0.);'));
+    paint(
+      normal[0].replace(/o0=vec4\([^;]*;/, 'o0=vec4(0.);'),
+      normal[1].replace('o0=vec4(c*a,a);', 'o0=vec4(.01,0.,0.,0.);'),
+    );
     lab.tick(0);
     const px = read(painter.paint);
     let sum = 0;
@@ -133,6 +152,29 @@ async function measure({ scene, style, size, view, width, height }) {
       if (pool[i * 4 + 3] !== 0) live[rows.findLastIndex((r) => i / 256 >= r)]++;
     out.slots = live.map((n, i) => Math.round((n / (rows[i + 1] - rows[i]) / 256) * 100)).join(' / ') + '%';
     out.strokes = live.reduce((a, b) => a + b, 0);
+  }
+  if (given === 'picture' || given === 'depth') {
+    lab.tick(1 / 24);
+    const found = blinkers.reader.found,
+      a = read(found),
+      truth = read(blinkers.target, 1),
+      off = [],
+      moved = [];
+    for (let y = 0; y < found.height; y++)
+      for (let x = 0; x < found.width; x++) {
+        const at = (n, m, k) => Math.floor(((n + 0.5) * m) / k),
+          j = (at(y, painter.h, found.height) * painter.w + at(x, painter.w, found.width)) * 4,
+          i = (y * found.width + x) * 4;
+        off.push(Math.hypot(a[i] - truth[j], a[i + 1] - truth[j + 1]));
+        moved.push(Math.hypot(truth[j], truth[j + 1]));
+      }
+    const pick = (v, q) => +v.sort((p, q) => p - q)[Math.floor(v.length * q)].toFixed(2);
+    out.motion = {
+      typical: pick(off, 0.5),
+      worstTenth: pick(off, 0.9),
+      trueTypical: pick(moved, 0.5),
+      trueTenth: pick(moved, 0.9),
+    };
   }
   for (let i = 0; i < 4; i++) {
     lab.tick(1 / 24);
