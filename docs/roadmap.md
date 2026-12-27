@@ -8,10 +8,8 @@ Started 27 December 2026. Reasons marked "expected" have not been measured.
 2. **Stop running out of strokes. Done.** The pool now fits the picture and brush.
 3. **Put detail where it matters. Done.** A finest brush goes on small shapes, and quiet areas get broader strokes. It is chosen from edges in colour, normals and depth, not from distance: a far-off crowd of small shapes still gets fine strokes.
 4. **Turn strokes with their surface. Done.** Strokes slip less than half as far in angle on the dancers and no longer swap ends, but the paint pattern holds only about as well as before. See the technique notes.
-5. **Draw strokes more cheaply.** Drawing them is more than half of a Dabs frame, and more in Swirl. On an M5 laptop, Dabs runs at 84 fps but Swirl at 52 and small brushes at 58. The goal is 60 for all of them.
-   - Paint fewer broad strokes where finer ones will cover them. Each pixel now gets about 18 layers of paint in Dabs, and about twice that in Swirl.
-   - Do less work per stroke: broad and medium strokes bend 18 points along the flow, fine and finest 10.
-   - Shrink the surface data further: 32 bytes a pixel now. Every painted pixel reads it once per stroke. Position can come from depth.
+5. **Draw strokes more cheaply. Goal met.** On an M5 laptop, Swirl went from 51 to about 81 fps and small brushes from 54 to about 74, against a goal of 60. What is left to try:
+   - With small brushes, most of the cost is now working out the strokes, not filling pixels. Empty slots and fully buried strokes are still worked out.
    - Dropping 4x MSAA on the scene pass saves about 1 ms on an M5 laptop. Check edges before doing it.
 
 ## Next: larger work

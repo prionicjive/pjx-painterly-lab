@@ -17,6 +17,7 @@ const N = 256, // strokes in one row of the pool
   SPACING = [23.75, 10.5, 6, 3.2], // pixels between strokes of each brush
   SHARE = [1, 1, 0.8, 0.15], // how much of the picture each brush has slots for; the finest goes only on small shapes
   SPARE = 1.6; // slots per stroke wanted: a cell may hold 1.6 times its share, and new strokes need empty slots
+const SEGMENTS = [8, 4, 2]; // how many pieces a stroke may bend in; see `bend`
 export const OVER = 1.07; // paint a little past the frame so strokes enter from outside it
 const V3 = THREE.Vector3,
   V2 = THREE.Vector2;
@@ -450,10 +451,16 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
   const mCopy = pass(`uniform sampler2D src;void main(){o0=vec4(texture(src,(uv-.5)/float(${OVER})+.5).rgb,1.);}`, {
     src: t,
   });
-  return { gmat, mResolve, mTensor, mBlur, mFlow, mUpdate, mMove, mUnder, mBrush, mKuw, mPost, mFinish, mCopy };
+  // What a stroke needs to know about the surface under each of its pixels, in a quarter of the space.
+  const mNear = pass(
+    `uniform sampler2D gPos;uniform mat4 VP;void main(){vec4 a=texelFetch(gPos,ivec2(gl_FragCoord.xy),0);
+ o0=vec4(a.w<.5?0.:(VP*vec4(a.xyz,1.)).w,a.w,0.,1.);}`,
+    { gPos: t, VP: m4() },
+  );
+  return { gmat, mNear, mResolve, mTensor, mBlur, mFlow, mUpdate, mMove, mUnder, mBrush, mKuw, mPost, mFinish, mCopy };
 }
 
-function makeStrokes(): [THREE.Scene, THREE.RawShaderMaterial, THREE.Scene, THREE.RawShaderMaterial] {
+function makeStrokes() {
   const mk = (
     geo: THREE.BufferGeometry,
     vs: string,
@@ -523,34 +530,41 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
     true,
   );
 
-  // A ribbon that bends along the flow. z says which half of the pool it draws: 0 = the two broader brushes, 1 = the
-  // two finer ones. Those are most of the strokes and too short to show a coarser bend, so they get half the segments.
-  const ribbon = (seg: number, half: number) => {
-    const pos: number[] = [],
-      idx: number[] = [];
-    for (let i = 0; i <= seg; i++) for (const y of [-1, 1]) pos.push((i / seg) * 2 - 1, y, half);
+  // Ribbons that bend along the flow, one per brush (z), each holding a version for every entry in `SEGMENTS`. `bend`
+  // picks one, because a short stroke cannot show a finer bend.
+  const pos: number[] = [],
+    idx: number[] = [];
+  for (const seg of SEGMENTS) {
+    const at = pos.length / 3;
+    for (let i = 0; i <= seg; i++) for (const y of [-1, 1]) pos.push((i / seg) * 2 - 1, y, 0);
     for (let i = 0; i < seg; i++) {
-      const a = i * 2;
+      const a = at + i * 2;
       idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
     }
+  }
+  const ribbons = SIZES.map((_, layer) => {
     const g = new THREE.InstancedBufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos.map((x, i) => (i % 3 < 2 ? x : layer))), 3));
     g.setIndex(idx);
     return g;
-  };
+  });
   const [sStroke, mStroke] = mk(
-    ribbon(8, 0),
+    ribbons[0],
     HEAD +
       SURF +
       LAYER +
-      `in vec3 position;uniform sampler2D s0,s1,s2,flow;uniform float widthPx,lengthPx,curl,vary,loose,variety;
-out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;
+      `in vec3 position;uniform sampler2D s0,s1,s2,flow,gNear;uniform mat3 rays;uniform float widthPx,lengthPx,curl,vary,loose,variety;
+out vec2 vT;flat out vec3 vC;flat out vec4 vR,vPlane;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;
 #ifdef BY_COLOUR
 flat out vec3 vBase;
 #endif
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
-void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?rows.y:0));vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
- vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);if(q.z<=0.)return;
+void main(){int L=int(position.z),first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID;
+#ifdef CORE
+ n=rows[L]*${N}-1-first-n;   // topmost first
+#endif
+ n+=first;ivec2 ij=ivec2(n%${N},n/${N});vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
+ vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);vec3 q=proj(a.xyz);if(q.z<=0.)return;
  vec4 T=VP*vec4(c.xyz,0.);vec2 t=(T.xy-(q.xy*2.-1.)*T.w)*res;t=dot(t,t)>1e-12?normalize(t):vec2(1.,0.);   // its direction, as seen from here
  float k=SIZES[L];float mk=floor(c.w*4.);c.w=fract(c.w*4.);vec4 r=h42(vec2(b.w*913.,c.w*719.));
  float W=widthPx*k*(.75+.5*r.x)*.5,Ln=lengthPx*k*(.7+.6*r.y)*.5;
@@ -562,8 +576,8 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?
  float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
  for(int i=0;i<4;i++){float s=min(h,left);if(s<=0.)break;p+=d*s;left-=s;vec2 e=dirOf(textureLod(flow,p/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*curl*smoothstep(-.1,.5,dot(e,d))));}
  vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*position.y;
- S s=surf(clamp(q.xy,0.,1.));
- vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vP=a.xyz;vN=s.N;vId=s.id;vLife=a.w;
+ ivec2 on=ivec2(clamp(q.xy,0.,.99999)*res);vec3 N=texelFetch(gNor,on,0).xyz;   // the surface it lies on
+ vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vPlane=vec4(N*rays,dot(cam-a.xyz,N));vId=texelFetch(gNear,on,0).y;vLife=a.w;
  // How thick its paint is, then where its picture is on the brush texture: left edge, one side, and the way to the other.
  vR=vec4(mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,floor(r.w*4.)*.25,mk*.25+(r.z>.5?0.:.25),r.z>.5?.25:-.25);vHalf=min(Ln,reach)*pxW*q.z;
  float neat=L==3?.5:1.;vLoose=loose*neat;   // the finest brush keeps to its shape and colour
@@ -572,10 +586,14 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?
 #endif
  vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
- gl_Position=vec4(p/res*2.-1.,0.,1.);}`,
-    HEAD +
-      SURF +
-      `in vec2 vT;flat in vec3 vC,vP,vN;flat in vec4 vR;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush;uniform float vary;
+ // Later strokes are nearer. The visible paint sits half a step in front of its own core, so it is never hidden by it.
+ float order=float(n)+1.;
+#ifndef CORE
+ order+=.5;
+#endif
+ gl_Position=vec4(p/res*2.-1.,1.-2.*order/float(rows.w*${N}+2),1.);}`,
+    `precision highp float;precision highp int;precision highp sampler2D;
+in vec2 vT;flat in vec3 vC;flat in vec4 vR,vPlane;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush,gNear;uniform vec2 res;uniform float vary;
 #ifdef BY_COLOUR
 uniform sampler2D ldr;uniform float byColour,colourLod;flat in vec3 vBase;
 #endif
@@ -585,10 +603,13 @@ void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*c
  if(vLife<0.)a*=smoothstep(0.,.25,grown*1.25-b.r);                                                              // lifts off bristle by bristle
  if(a<.01)discard;
  vec2 to=vPx-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(vLoose*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
- S s=surf(at);if((s.id<.5)!=(vId<.5))discard;
- if(vId>.5){float off=abs(dot(s.P-vP,vN)),tol=vHalf*(abs(s.id-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
+ vec2 s=texelFetch(gNear,ivec2(clamp(at,0.,.99999)*res),0).xy;if((s.y<.5)!=(vId<.5))discard;   // distance and object there
+ if(vId>.5){float off=abs(s.x*dot(vPlane.xyz,vec3(at*2.-1.,1.))+vPlane.w),tol=vHalf*(abs(s.y-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
 #ifdef BY_COLOUR
  a*=1.-smoothstep(.16,.34,distance(textureLod(ldr,at,colourLod).rgb,vBase))*byColour;if(a<.01)discard;
+#endif
+#ifdef CORE
+ if(a<.995)discard;   // only solid paint can hide what is under it
 #endif
  vec3 c=vC*(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*vR.x*a,0.,0.,a);}`,
     {
@@ -601,6 +622,8 @@ void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*c
       s1: null,
       s2: null,
       rows: new THREE.Vector4(),
+      gNear: null,
+      rays: new THREE.Matrix3(),
       flow: null,
       brush: null,
       ldr: null,
@@ -621,11 +644,31 @@ void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*c
     },
     false,
   );
-  const finer = new THREE.Mesh(ribbon(4, 1), mStroke);
-  finer.frustumCulled = false;
-  finer.renderOrder = 1; // over the broader strokes
-  sStroke.add(finer);
-  return [sCount, mCount, sStroke, mStroke];
+  mStroke.depthTest = true; // against the solid paint that `mCore` finds
+  // Most paint ends up buried under later strokes. Before any of it is drawn, `mCore` marks how high the solid parts of
+  // the broader brushes reach, so that the GPU can skip everything below. The picture is the same either way.
+  const mCore = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: mStroke.vertexShader,
+    fragmentShader: mStroke.fragmentShader,
+    uniforms: mStroke.uniforms,
+    defines: { CORE: '' },
+    side: THREE.DoubleSide,
+    transparent: true,
+    blending: THREE.NoBlending,
+    colorWrite: false,
+  });
+  sStroke.clear();
+  const add = (layer: number, mat: THREE.Material, order: number) => {
+    const o = new THREE.Mesh(ribbons[layer], mat);
+    o.frustumCulled = false;
+    o.renderOrder = order;
+    sStroke.add(o);
+    return o;
+  };
+  const cores = SIZES.map((_, layer) => add(layer, mCore, -1 - layer)); // topmost first, so they hide each other too
+  SIZES.forEach((_, layer) => add(layer, mStroke, layer));
+  return { sCount, mCount, sStroke, mStroke, mCore, ribbons, cores };
 }
 
 export class Painter {
@@ -676,14 +719,21 @@ export class Painter {
   private tenB!: Target;
   private ten!: Target;
   private flow!: Target;
+  private near!: Target;
   private paint!: Target;
   private kuw!: Target;
   private postRT!: Target;
   private readonly m: ReturnType<typeof makeMaterials>;
+  /** How many brushes, from the broadest, may hide the paint under them so that it is skipped. 0 draws everything. It changes
+   *  the speed, not the picture: each brush added skips more pixels, but its strokes are worked out twice. */
+  skipHidden = 2;
   private readonly sCount: THREE.Scene;
   private readonly mCount: THREE.RawShaderMaterial;
   private readonly sStroke: THREE.Scene;
   private readonly mStroke: THREE.RawShaderMaterial;
+  private readonly mCore: THREE.RawShaderMaterial;
+  private readonly ribbons: THREE.InstancedBufferGeometry[];
+  private readonly cores: THREE.Mesh[];
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.r = renderer;
@@ -712,7 +762,15 @@ export class Painter {
       }),
     );
     this.m = makeMaterials();
-    [this.sCount, this.mCount, this.sStroke, this.mStroke] = makeStrokes();
+    ({
+      sCount: this.sCount,
+      mCount: this.mCount,
+      sStroke: this.sStroke,
+      mStroke: this.mStroke,
+      mCore: this.mCore,
+      ribbons: this.ribbons,
+      cores: this.cores,
+    } = makeStrokes());
     this.resizePool(SIZES.map(() => 1));
     this.setSize(1280, 720);
   }
@@ -741,7 +799,9 @@ export class Painter {
     this.tenB = rt(hw, hh, f(H, lin));
     this.ten = rt(hw, hh, f(H, mip));
     this.flow = rt(hw, hh, f(H, lin));
-    this.paint = rt(w, h, f(H, { ...lin, count: 2 }));
+    this.near = rt(w, h, f(THREE.FloatType, { format: THREE.RGFormat }));
+    this.paint = rt(w, h, f(H, { ...lin, count: 2, depthBuffer: true }));
+    this.paint.textures[1].format = THREE.RedFormat; // paint height; blending uses the alpha the shader writes
     this.kuw = rt(w, h, f(H, lin));
     this.postRT = rt(w, h, f(H, { ...lin, count: 2 }));
     this.rts = [
@@ -752,6 +812,7 @@ export class Painter {
       this.tenB,
       this.ten,
       this.flow,
+      this.near,
       this.paint,
       this.kuw,
       this.postRT,
@@ -772,12 +833,19 @@ export class Painter {
       for (const t of old) t.dispose();
     }
     this.rows = rows;
-    const draw = (o: THREE.Object3D, n: number) => {
-      ((o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry).instanceCount = N * n;
-    };
-    draw(this.sCount.children[0], total);
-    draw(this.sStroke.children[0], rows[2]);
-    draw(this.sStroke.children[1], total - rows[2]);
+    const points = this.sCount.children[0] as THREE.Points<THREE.InstancedBufferGeometry>;
+    points.geometry.instanceCount = N * total;
+    this.ribbons.forEach((g, i) => (g.instanceCount = N * size[i]));
+  }
+
+  /** Bend each brush in as many pieces as its usual length can show. `length` is the broadest brush's, in 800ths of the height. */
+  private bend(length: number): void {
+    this.ribbons.forEach((g, i) => {
+      const px = (length * SIZES[i]) / SIZES[0],
+        k = px > 45 ? 0 : px > 15 ? 1 : 2,
+        before = SEGMENTS.slice(0, k).reduce((a, b) => a + b, 0);
+      g.setDrawRange(before * 6, SEGMENTS[k] * 6);
+    });
   }
 
   /** Make room for the strokes this brush needs. Returns the brush size to use, larger if they would be too many. */
@@ -1092,17 +1160,37 @@ export class Painter {
     });
     this.state = [nxt, cur];
     this.timer?.mark('Draw strokes');
+    this.run(this.m.mNear, this.near, surf);
+    r.setRenderTarget(this.paint);
+    r.clear(false, true, false);
     this.run(this.m.mUnder, this.paint, {
       ldr,
       ground: new THREE.Color().setHex(p.ground, THREE.LinearSRGBColorSpace),
     });
     // Only pictures without object ids need strokes to stop at a change of colour, so scenes do not pay for it.
     if (byColour > 0 !== 'BY_COLOUR' in this.mStroke.defines) {
-      this.mStroke.defines = byColour > 0 ? { BY_COLOUR: '' } : {};
-      this.mStroke.needsUpdate = true;
+      const on = byColour > 0 ? { BY_COLOUR: '' } : {};
+      this.mStroke.defines = on;
+      this.mCore.defines = { ...on, CORE: '' };
+      this.mStroke.needsUpdate = this.mCore.needsUpdate = true;
     }
+    this.bend((lengthPx * SIZES[0]) / unit);
+    this.cores.forEach((o, layer) => (o.visible = layer < this.skipHidden));
+    // A pixel's place is the eye plus its distance times (across, up, 1) through this matrix.
+    const back = frame.viewProjection.clone().invert(),
+      ray = (x: number, y: number) => {
+        const P = new V3(x, y, 0).applyMatrix4(back),
+          far = new THREE.Vector4(P.x, P.y, P.z, 1).applyMatrix4(frame.viewProjection).w;
+        return P.sub(frame.eye).divideScalar(far);
+      },
+      mid = ray(0, 0),
+      rays = new THREE.Matrix3().setFromMatrix4(
+        new THREE.Matrix4().makeBasis(ray(1, 0).sub(mid), ray(0, 1).sub(mid), mid),
+      );
     this.set(this.mStroke, {
       ...surf,
+      gNear: this.near.texture,
+      rays,
       s0: nxt.textures[0],
       s1: nxt.textures[1],
       s2: nxt.textures[2],

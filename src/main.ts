@@ -395,7 +395,7 @@ function start(): void {
     const kept = { ...st },
       keptScene = cur,
       settings = { ...painter.p },
-      samples = painter.samples,
+      { samples, skipHidden } = painter,
       { width, height } = canvas,
       button = $<HTMLButtonElement>('measure'),
       out = $('timings');
@@ -405,6 +405,7 @@ function start(): void {
       setup() {
         st.view = 'strokes';
         painter.samples = samples;
+        painter.skipHidden = skipHidden;
         painter.setSize(width, height);
         applyStyle(style);
         change();
@@ -429,6 +430,12 @@ function start(): void {
           one('dancers', 'Dabs'),
           one('dancers', 'Swirl'),
           one('dancers', 'Dabs', 'brush size 0.6', () => (painter.p.size = 0.6)),
+          // How much skipping buried paint saves.
+          one('dancers', 'Swirl', 'buried paint drawn too', () => (painter.skipHidden = 0)),
+          one('dancers', 'Dabs', 'brush size 0.6, buried paint drawn too', () => {
+            painter.p.size = 0.6;
+            painter.skipHidden = 0;
+          }),
           // The same scene with one thing changed at a time, to show what costs the most.
           one('dancers', 'Dabs', 'not painted', () => (st.view = 'scene')),
           one('dancers', 'Dabs', 'no smoothing', () => {
@@ -466,6 +473,7 @@ function start(): void {
     }
     painter.timer = null;
     painter.samples = samples;
+    painter.skipHidden = skipHidden;
     painter.setSize(width, height);
     show(keptScene);
     Object.assign(st, kept);

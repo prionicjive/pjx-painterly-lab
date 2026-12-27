@@ -163,6 +163,44 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - The stroke count is the same.
 - Frame time, first version, M5 laptop, one run each: painted frames took 3-4% longer on average than on `main` (-3% to +8%; Ballroom 12.9 against 12.3 ms, Chess 15.5 against 14.8). In the same run Ballroom took 12.8 ms with `variety` at 0, so the setting itself costs almost nothing. Afterwards, finding a stroke's place on the brush texture moved from every pixel to every stroke, and the colour-edge check for finished pictures is left out when painting scenes. The picture is identical, pixel for pixel. Run again back to back with `main`, frames then took the same time (1% less on average, -3% to +5%; Ballroom 12.5 against 12.4 ms, Swirl 19.6 against 20.1, Chess 15.1 against 14.9).
 
+## Skipping buried paint
+
+27 December 2026, Ballroom, 480 x 270, scene and camera moving. "Shaded" is how many times the stroke shader runs for each pixel, on average, including where a stroke turns out to be clear. A first pass finds the topmost solid paint in each pixel, and everything below it is skipped.
+
+| | Shaded before | After, two brushes hide paint (the default) | After, three |
+|---|---|---|---|
+| Swirl | 58.9 | 21.0 | 10.8 |
+| Dabs, brush size 0.6 | 23.2 | 11.6 | 7.9 |
+
+- "After" adds up both passes. The first pass is estimated from what is left above the solid paint, and assumes that the GPU rejects hidden pixels early even though the shader can discard.
+- The price is that strokes in the first pass are worked out twice. To pay for that, short strokes bend in fewer pieces: medium ones in Dabs in 4 instead of 8, finest ones in 2 instead of 4, and fine ones in 2 with small brushes.
+- Turning the skipping on or off changes the picture by less than 0.01 levels of 255 on average, and no pixel by more than 9. Against the version before, Swirl is the same but for 0.04% of pixels, and Dabs at 0.6 but for 0.6% (more than 8 levels), which comes from the fewer pieces.
+- Bare canvas, layers, stroke counts, slide and slip are the same as before. `follows` is within 0.01.
+
+Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new version ran with three brushes hiding paint, except where noted.
+
+| Whole frame, ms (frames a second) | Before | After |
+|---|---|---|
+| Tabletop, Dabs | 11.5 (87) | 9.0 (112) |
+| Valley, Dabs | 11.5 (87) | 8.8 (114) |
+| Ballroom, Dabs | 12.5 (80) | 9.8 (103) |
+| Ballroom, Swirl, three brushes | 19.5 (51) | 12.1 (82) |
+| Ballroom, Swirl, two brushes | | 12.4 (81) |
+| Ballroom, Swirl, no skipping | | 18.2 (55) |
+| Ballroom, Dabs, size 0.6, three brushes | 18.6 (54) | 15.2 (66) |
+| Ballroom, Dabs, size 0.6, two brushes | | 13.5 (74) |
+| Ballroom, Dabs, size 0.6, no skipping | | 14.8 (68) |
+| Portrait | 9.1 (109) | 7.3 (136) |
+| Knight | 10.4 (96) | 8.2 (122) |
+| Flowers | 11.3 (88) | 9.1 (110) |
+| Chess | 15.4 (65) | 12.0 (83) |
+| Tokyo | 14.0 (72) | 10.8 (93) |
+| Lantern | 8.6 (116) | 7.0 (143) |
+
+- Two brushes became the default after this run: 1.7 ms faster with small brushes and 0.3 ms slower in Swirl. Dabs at size 1 has not been timed with two, nor anything on the RTX 4080.
+- Skipping saves a third of a Swirl frame but only about a tenth with small brushes. There, most of the gain came from fewer pieces and less data per pixel.
+- Fewer shaded pixels is not the whole story: a third brush shades fewer still, but working out its many strokes twice costs more than that saves when they are small.
+
 ## Ideas, not yet tried
 
 - Broader strokes with distance, so the background gives way to the subject.
