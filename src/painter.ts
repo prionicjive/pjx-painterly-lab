@@ -544,7 +544,10 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
       SURF +
       LAYER +
       `in vec3 position;uniform sampler2D s0,s1,s2,flow;uniform float widthPx,lengthPx,curl,vary,loose,variety;
-out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;flat out vec3 vBase;
+out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;
+#ifdef BY_COLOUR
+flat out vec3 vBase;
+#endif
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
 void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?rows.y:0));vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
  vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);if(q.z<=0.)return;
@@ -560,23 +563,33 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?
  for(int i=0;i<4;i++){float s=min(h,left);if(s<=0.)break;p+=d*s;left-=s;vec2 e=dirOf(textureLod(flow,p/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*curl*smoothstep(-.1,.5,dot(e,d))));}
  vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*position.y;
  S s=surf(clamp(q.xy,0.,1.));
- vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vP=a.xyz;vN=s.N;vId=s.id;vLife=a.w;vR=vec4(mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,mk,r.zw);vHalf=min(Ln,reach)*pxW*q.z;
+ vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vP=a.xyz;vN=s.N;vId=s.id;vLife=a.w;
+ // How thick its paint is, then where its picture is on the brush texture: left edge, one side, and the way to the other.
+ vR=vec4(mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,floor(r.w*4.)*.25,mk*.25+(r.z>.5?0.:.25),r.z>.5?.25:-.25);vHalf=min(Ln,reach)*pxW*q.z;
  float neat=L==3?.5:1.;vLoose=loose*neat;   // the finest brush keeps to its shape and colour
- vBase=b.rgb;vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
+#ifdef BY_COLOUR
+ vBase=b.rgb;
+#endif
+ vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
  gl_Position=vec4(p/res*2.-1.,0.,1.);}`,
     HEAD +
       SURF +
-      `in vec2 vT;flat in vec3 vC,vP,vN;flat in vec4 vR;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush,ldr;uniform float vary,byColour,colourLod;flat in vec3 vBase;
+      `in vec2 vT;flat in vec3 vC,vP,vN;flat in vec4 vR;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush;uniform float vary;
+#ifdef BY_COLOUR
+uniform sampler2D ldr;uniform float byColour,colourLod;flat in vec3 vBase;
+#endif
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
-void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,(vR.y+clamp(vR.z>.5?vT.y:1.-vT.y,.01,.99))*.25);vec4 b=texture(brush,bt);float a=smoothstep(.15,.6,b.a);
+void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*clamp(vT.y,.01,.99)));float a=smoothstep(.15,.6,b.a);
  float grown=clamp(abs(vLife),0.,1.);if(vLife>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
  if(vLife<0.)a*=smoothstep(0.,.25,grown*1.25-b.r);                                                              // lifts off bristle by bristle
  if(a<.01)discard;
  vec2 to=vPx-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(vLoose*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
  S s=surf(at);if((s.id<.5)!=(vId<.5))discard;
  if(vId>.5){float off=abs(dot(s.P-vP,vN)),tol=vHalf*(abs(s.id-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
- if(byColour>0.){a*=1.-smoothstep(.16,.34,distance(textureLod(ldr,at,colourLod).rgb,vBase))*byColour;if(a<.01)discard;}
+#ifdef BY_COLOUR
+ a*=1.-smoothstep(.16,.34,distance(textureLod(ldr,at,colourLod).rgb,vBase))*byColour;if(a<.01)discard;
+#endif
  vec3 c=vC*(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*vR.x*a,0.,0.,a);}`,
     {
       ...surf,
@@ -1083,6 +1096,11 @@ export class Painter {
       ldr,
       ground: new THREE.Color().setHex(p.ground, THREE.LinearSRGBColorSpace),
     });
+    // Only pictures without object ids need strokes to stop at a change of colour, so scenes do not pay for it.
+    if (byColour > 0 !== 'BY_COLOUR' in this.mStroke.defines) {
+      this.mStroke.defines = byColour > 0 ? { BY_COLOUR: '' } : {};
+      this.mStroke.needsUpdate = true;
+    }
     this.set(this.mStroke, {
       ...surf,
       s0: nxt.textures[0],

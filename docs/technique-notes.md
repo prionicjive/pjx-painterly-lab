@@ -160,7 +160,8 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Without holding back where there is detail, a first version at full strength made the scanned face chunkier and the checked floor messier. Square-ended flat strokes read as stamps, so theirs are now rounder and more ragged.
 - A stroke keeps its shape and size for life, so nothing pops from one to another.
 - Bigger strokes must not reach further off their surface than ordinary ones. When they did, pale flecks of the cloth landed on the table.
-- The stroke count is the same. Frame time on a real GPU has not been measured; the speed test has a "no stroke variety" line to compare with.
+- The stroke count is the same.
+- Frame time, first version, M5 laptop, one run each: painted frames took 3-4% longer on average than on `main` (-3% to +8%; Ballroom 12.9 against 12.3 ms, Chess 15.5 against 14.8). In the same run Ballroom took 12.8 ms with `variety` at 0, so the setting itself costs almost nothing. Afterwards, finding a stroke's place on the brush texture moved from every pixel to every stroke, and the colour-edge check for finished pictures is left out when painting scenes. The picture is identical, pixel for pixel, but the time has not been measured again.
 
 ## Ideas, not yet tried
 
