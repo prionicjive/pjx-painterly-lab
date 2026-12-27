@@ -9,3 +9,4 @@ dist
 .idea
 .claude/*
 !.claude/settings.json
+shots

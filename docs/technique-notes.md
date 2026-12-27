@@ -7,37 +7,58 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 ## Current approach
 
 - Reads colour, position, surface direction and motion from each frame.
-- Up to 65,000 strokes remember a spot in the world and ride with that surface. New ones appear only where coverage thins.
+- Each stroke remembers a spot in the world and rides with that surface. New ones appear only where coverage thins. There are about 60,000-200,000, depending on the picture and brush.
 - Paint thickness, canvas texture and colour grading are post-processing.
 - Styles: Dabs, Swirl, Knife, Dry.
 
 ## Prototype findings
 
 - Pure post-processing (anisotropic Kuwahara) looks good in stills, but its texture slides over surfaces in motion.
-- Slide score, 0 = moves with the surface, 1 = ignores it: post-processing 0.90-0.97, brushstrokes 0.37-0.53.
-- Both take about 3-4 ms a frame at 1084 x 860 on an RTX 4080. Slower hardware is untested.
+- Slide score, 0 = moves with the surface, 1 = stays put on the screen: post-processing 1.00, brushstrokes 0.00-0.02. This is from `tools/capture.mjs`, which tracks paint relief as the camera swings. The first prototype's scores (0.90-0.97 and 0.37-0.53) came from another method and do not compare.
+- Both take about 3-4 ms a frame at 1084 x 860 on an RTX 4080, before the pool was enlarged. That figure came from another method. Laptop timings are below.
 
 ## Known weak spots
 
 - Small faces turn to mush at the default brush size.
 - Fast-moving limbs get ragged.
-- Small brushes run out of strokes. At 16:9 and size 0.6, the pool is 97-99% full and bare canvas shows around the dancers.
 - Every part of the picture gets the same brush size, near or far, so nothing stands out.
 
 ## Stroke measurements
 
-27 December 2026, headless browser, camera still, after 40 steps of 1/15 s. "Shaded" is how many times strokes shade each pixel, on average. "Replaced" is new strokes per second as a share of all living ones.
+27 December 2026, `tools/capture.mjs`, Dabs, 480 x 270, scene and camera moving. "Before" is the fixed pool of 65,536. "Layers" is how many strokes lie on each pixel, on average.
 
-| Scene, style, size | Shape | Broad / medium / fine slots used | Shaded | Replaced |
-|---|---|---|---|---|
-| Tabletop, Dabs, 1.0 | 16:9 | 97 / 81 / 64% | 18.0 | 2% |
-| Valley, Dabs, 1.0 | 16:9 | 97 / 82 / 70% | 18.5 | 1% |
-| Ballroom, Dabs, 1.0 | 16:9 | 95 / 88 / 80% | 19.4 | 45% |
-| Ballroom, Dabs, 1.0 | 1.26:1 | 85 / 78 / 74% | 24.5 | not measured |
-| Ballroom, Swirl, 0.9 | 16:9 | 98 / 95 / 87% | 38.7 | not measured |
-| Ballroom, Dabs, 0.6 | 16:9 | 99 / 98 / 97% | 7.7 | not measured |
+| Scene, size | Bare canvas, before / after | Strokes, before / after | Layers, before / after |
+|---|---|---|---|
+| Tabletop, 0.6 | 9.1 / 0.5% | 65,000 / 181,000 | 6.3 / 18.7 |
+| Valley, 0.6 | 7.6 / 0.4% | 65,000 / 204,000 | 6.1 / 19.4 |
+| Ballroom, 0.6 | 9.4 / 1.0% | 64,000 / 197,000 | 5.9 / 18.3 |
+| Tabletop, 1.0 | 1.2 / 0.2% | 57,000 / 70,000 | 14.5 / 18.5 |
+| Valley, 1.0 | 0.9 / 0.2% | 62,000 / 80,000 | 14.7 / 19.1 |
+| Ballroom, 1.0 | 1.5 / 0.4% | 59,000 / 77,000 | 14.0 / 18.4 |
 
-The low 7.7 is missing paint, not a saving.
+- The old pool was already slightly short at size 1. Filling it adds about 30% more paint there, and three times as much at 0.6.
+- Swirl shades each pixel about twice as often as Dabs, because its strokes are longer.
+
+## Frame time
+
+27 December 2026, 15-inch MacBook Air (M5), 1718 x 1222, from the lab page's speed test.
+
+| Whole frame | ms | Frames a second |
+|---|---|---|
+| Tabletop, Dabs | 11.8 | 84 |
+| Valley, Dabs | 11.5 | 87 |
+| Ballroom, Dabs | 12.5 | 80 |
+| Ballroom, Swirl | 21.1 | 47 |
+| Ballroom, Dabs, brush size 0.6 | 19.0 | 53 |
+| Ballroom, not painted | 1.9 | 526 |
+| Ballroom, Dabs, no smoothing | 11.4 | 88 |
+| Ballroom, Dabs, half coverage | 8.6 | 116 |
+| Ballroom, Dabs, half the pixels | 8.8 | 114 |
+
+- Painting costs about 10.6 ms. The strokes are most of it: halving their number saves 3.9 ms.
+- Halving the pixels saves only 3.7 ms, so a good part of the cost is per stroke, not per pixel.
+- Dropping MSAA saves about 1 ms.
+- Swirl and small brushes miss 60 fps (16.7 ms) here. The enlarged pool has not been timed on the RTX 4080.
 
 ## Ideas, not yet tried
 

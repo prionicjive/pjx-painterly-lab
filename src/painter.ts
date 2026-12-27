@@ -4,15 +4,17 @@
 //   colour, world position, normal, and how far each surface point moved since the last frame.
 // Every modern engine already has these (motion vectors + depth give the last one).
 //
-// Route "strokes": a pool of 65,536 brushstrokes lives on the GPU. Each remembers a WORLD position, a
+// Route "strokes": a pool of brushstrokes lives on the GPU, sized to the picture and brush. Each remembers a WORLD position, a
 //   colour and a direction. It rides its surface; when hidden it dries off; where the canvas
 //   thins out, new ones are laid down. Nothing is ever re-scattered.
 // Route "post": anisotropic Kuwahara filter + bristle texture dragged along the same flow field.
 // Both end in the same finishing pass (paint relief, canvas, colour grade).
 import * as THREE from 'three';
+import type { PassTimer } from './gpu-timer';
 
-const N = 256,
-  ROWS = [0, 16, 80, 256]; // pool is N x N, split into three brush sizes by row
+const N = 256, // strokes in one row of the pool
+  SPACING = [19, 10.5, 6], // pixels between strokes of each brush size, broad to fine
+  SPARE = 1.6; // slots per stroke wanted: a cell may hold 1.6 times its share, and new strokes need empty slots
 const OVER = 1.07; // paint a little past the frame so strokes enter from outside it
 const V3 = THREE.Vector3,
   V2 = THREE.Vector2;
@@ -84,7 +86,10 @@ uniform vec3 spacing; uniform float coverage;
 vec2 cellOf(vec2 uv,int L){return floor(uv*res/(2.*spacing[L]));}
 ivec2 cellTexel(vec2 uv,int L){return ivec2(cellOf(uv,L))+ivec2(L==0?0:L==1?256:512,0);}
 `;
-const LAYER = `const ivec4 ROWS=ivec4(${ROWS.join(',')}); int layerOf(int y){return y<ROWS.y?0:y<ROWS.z?1:2;}\n`;
+// The pool is a texture split by row into three brush sizes; `rows` holds where each begins, and the end.
+const LAYER = `uniform ivec4 rows; int layerOf(int y){return y<rows.y?0:y<rows.z?1:2;}\n`;
+
+type Rows = [number, number, number, number];
 
 function pass(frag: string, uniforms: Values, n = 1): THREE.RawShaderMaterial {
   return new THREE.RawShaderMaterial({
@@ -308,6 +313,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       ldr: t,
       flow: t,
       cnt: t,
+      rows: new THREE.Vector4(),
       dt: 0,
       frame: 0,
       since: 0,
@@ -318,9 +324,21 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
     3,
   );
 
+  // Moves living strokes into a pool with a different number of rows.
+  const mMove = pass(
+    LAYER +
+      `uniform sampler2D s0,s1,s2;uniform ivec4 was;
+void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);ij.y+=was[L]-rows[L];
+ if(ij.y>=was[L+1]){o0=o1=o2=vec4(0.);return;}
+ o0=texelFetch(s0,ij,0);o1=texelFetch(s1,ij,0);o2=texelFetch(s2,ij,0);}`,
+    { s0: t, s1: t, s2: t, rows: new THREE.Vector4(), was: new THREE.Vector4() },
+    3,
+  );
+
+  // Alpha starts at 0 here, so after the strokes are drawn it holds how much of each pixel they cover.
   const mUnder = pass(
     `uniform sampler2D ldr;uniform vec3 ground;void main(){vec3 c=textureLod(ldr,uv,4.5).rgb;float n=vn(uv*vec2(90.,14.))*.6+vn(uv*vec2(23.,40.))*.4;
- o0=vec4(mix(c,ground*(.55+.6*luma(c)),.38+.2*n),1.);o1=vec4(.05*n,0.,0.,1.);}`,
+ o0=vec4(mix(c,ground*(.55+.6*luma(c)),.38+.2*n),0.);o1=vec4(.05*n,0.,0.,1.);}`,
     { ldr: t, ground: new THREE.Color() },
     2,
   );
@@ -378,7 +396,7 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
   const mCopy = pass(`uniform sampler2D src;void main(){o0=vec4(texture(src,(uv-.5)/float(${OVER})+.5).rgb,1.);}`, {
     src: t,
   });
-  return { gmat, mResolve, mTensor, mBlur, mFlow, mUpdate, mUnder, mBrush, mKuw, mPost, mFinish, mCopy };
+  return { gmat, mResolve, mTensor, mBlur, mFlow, mUpdate, mMove, mUnder, mBrush, mKuw, mPost, mFinish, mCopy };
 }
 
 function makeStrokes(): [THREE.Scene, THREE.RawShaderMaterial, THREE.Scene, THREE.RawShaderMaterial] {
@@ -418,10 +436,8 @@ function makeStrokes(): [THREE.Scene, THREE.RawShaderMaterial, THREE.Scene, THRE
     pxW: 1,
     res: new V2(),
   };
-  const pts = new THREE.BufferGeometry().setAttribute(
-    'position',
-    new THREE.BufferAttribute(new Float32Array(N * N * 3), 3),
-  );
+  const pts = new THREE.InstancedBufferGeometry(); // one point per stroke; `resizePool` sets how many
+  pts.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
   const [sCount, mCount] = mk(
     pts,
     HEAD +
@@ -429,7 +445,7 @@ function makeStrokes(): [THREE.Scene, THREE.RawShaderMaterial, THREE.Scene, THRE
       CELL +
       LAYER +
       `in vec3 position;uniform sampler2D s0;
-void main(){ivec2 ij=ivec2(gl_VertexID%${N},gl_VertexID/${N});vec4 a=texelFetch(s0,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);gl_PointSize=1.;
+void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFetch(s0,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);gl_PointSize=1.;
  if(a.w<=0.||q.z<=0.||any(lessThan(q.xy,vec2(0.)))||any(greaterThanEqual(q.xy,vec2(1.)))){gl_Position=vec4(9.,9.,9.,1.);return;}
  gl_Position=vec4((vec2(cellTexel(q.xy,L))+.5)/vec2(1024.,512.)*2.-1.,0.,1.);}`,
     `precision highp float;out vec4 o;void main(){o=vec4(1.);}`,
@@ -440,6 +456,7 @@ void main(){ivec2 ij=ivec2(gl_VertexID%${N},gl_VertexID/${N});vec4 a=texelFetch(
       IVP: new THREE.Matrix4(),
       cam: new V3(),
       s0: null,
+      rows: new THREE.Vector4(),
       spacing: new V3(),
       coverage: 1,
     },
@@ -463,7 +480,6 @@ void main(){ivec2 ij=ivec2(gl_VertexID%${N},gl_VertexID/${N});vec4 a=texelFetch(
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   g.setIndex(idx);
-  g.instanceCount = N * N;
   const [sStroke, mStroke] = mk(
     g,
     HEAD +
@@ -506,6 +522,7 @@ void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,vR.z>.5?vT.y
       s0: null,
       s1: null,
       s2: null,
+      rows: new THREE.Vector4(),
       flow: null,
       brush: null,
       widthPx: 1,
@@ -531,6 +548,12 @@ export class Painter {
   /** Rough size of the scene in world units; sets the scale of the Swirl flow. */
   scale = 1;
   brushDirty = true;
+  /** Most strokes the painter may keep. Where a small brush would need more, it paints with a slightly larger one. */
+  maxStrokes = 262144;
+  /** Edge smoothing (MSAA) for the picture under the paint. Takes effect at the next `setSize`. */
+  samples = 4;
+  /** Set this to time each part of a frame on the GPU. */
+  timer: PassTimer | null = null;
   w = 0;
   h = 0;
   frame = 0;
@@ -552,7 +575,8 @@ export class Painter {
     depthBuffer: false,
     ...o,
   });
-  private state: [Target, Target];
+  private rows: Rows = [0, 0, 0, 0];
+  private state!: [Target, Target];
   private readonly count: Target;
   private readonly brush: Target;
   private rts: Target[] = [];
@@ -586,9 +610,7 @@ export class Painter {
     );
     this.quad.frustumCulled = false;
     this.qs.add(this.quad);
-    const f = this.f,
-      pool = () => new THREE.WebGLRenderTarget(N, N, f(THREE.FloatType, { count: 3 }));
-    this.state = [pool(), pool()];
+    const f = this.f;
     this.count = new THREE.WebGLRenderTarget(1024, 512, f(THREE.HalfFloatType));
     this.brush = new THREE.WebGLRenderTarget(
       1024,
@@ -602,6 +624,7 @@ export class Painter {
     );
     this.m = makeMaterials();
     [this.sCount, this.mCount, this.sStroke, this.mStroke] = makeStrokes();
+    this.resizePool([1, 1, 1]);
     this.setSize(1280, 720);
   }
 
@@ -609,7 +632,7 @@ export class Painter {
   setSize(w: number, h: number): void {
     w = Math.max(16, Math.round(w * OVER));
     h = Math.max(16, Math.round(h * OVER));
-    if (this.w === w && this.h === h) return;
+    if (this.w === w && this.h === h && this.sceneRT.samples === this.samples) return;
     this.w = w;
     this.h = h;
     for (const t of this.rts) t.dispose();
@@ -620,8 +643,10 @@ export class Painter {
     const rt = (W: number, HH: number, o: THREE.RenderTargetOptions) => new THREE.WebGLRenderTarget(W, HH, o),
       hw = w >> 1,
       hh = h >> 1;
-    this.sceneRT = rt(w, h, f(H, { ...lin, depthBuffer: true, samples: 4 }));
+    this.sceneRT = rt(w, h, f(H, { ...lin, depthBuffer: true, samples: this.samples }));
     this.gRT = rt(w, h, f(THREE.FloatType, { count: 3, depthBuffer: true }));
+    // Only position needs full precision. This makes the target a third smaller.
+    this.gRT.textures[1].type = this.gRT.textures[2].type = H;
     this.ldr = rt(w, h, f(THREE.UnsignedByteType, mip));
     this.tenA = rt(hw, hh, f(H, lin));
     this.tenB = rt(hw, hh, f(H, lin));
@@ -642,6 +667,42 @@ export class Painter {
       this.kuw,
       this.postRT,
     ];
+  }
+
+  /** Give each brush size this many rows of strokes, keeping the strokes already painted. */
+  private resizePool(size: number[]): void {
+    const rows: Rows = [0, size[0], size[0] + size[1], size[0] + size[1] + size[2]],
+      pool = () => new THREE.WebGLRenderTarget(N, rows[3], this.f(THREE.FloatType, { count: 3 })),
+      old = this.state as [Target, Target] | undefined;
+    this.state = [pool(), pool()];
+    if (old) {
+      const [s0, s1, s2] = old[0].textures;
+      this.run(this.m.mMove, this.state[0], { s0, s1, s2, rows, was: this.rows });
+      for (const t of old) t.dispose();
+    }
+    this.rows = rows;
+    for (const scene of [this.sCount, this.sStroke])
+      ((scene.children[0] as THREE.Mesh).geometry as THREE.InstancedBufferGeometry).instanceCount = N * rows[3];
+  }
+
+  /** Make room for the strokes this brush needs. Returns the brush size to use, larger if they would be too many. */
+  private fitPool(size: number, unit: number): number {
+    const want = (s: number) =>
+        SPACING.map((d) => Math.ceil((SPARE * this.p.coverage * this.w * this.h) / (d * s * unit) ** 2 / N)),
+      most = Math.floor(this.maxStrokes / N),
+      sum = (a: number[]) => a[0] + a[1] + a[2];
+    let need = want(size);
+    if (sum(need) > most) {
+      size *= Math.sqrt(sum(need) / (most - 3)); // 3 rows allow for rounding up
+      need = want(size);
+    }
+    const have = [0, 1, 2].map((i) => this.rows[i + 1] - this.rows[i]);
+    // Grow a little past the need, and shrink only when far too big, so dragging a slider rarely resizes.
+    if (need.some((n, i) => n > have[i]) || sum(have) > sum(need) * 2) {
+      const roomy = need.map((n) => Math.ceil(n * 1.15));
+      this.resizePool(sum(roomy) > most ? need : roomy);
+    }
+    return size;
   }
 
   /** Wipe the canvas and paint it again from blank. */
@@ -775,6 +836,7 @@ export class Painter {
       r.autoClear = auto;
       r.toneMapping = tm;
     };
+    this.timer?.mark('Scene');
     r.setRenderTarget(this.sceneRT);
     r.clear();
     r.render(scene, camera);
@@ -782,9 +844,11 @@ export class Painter {
     if (view === 'scene') {
       this.run(this.m.mCopy, target, { src: this.ldr.texture });
       restore();
+      this.timer?.stop();
       return;
     }
 
+    this.timer?.mark('Surfaces');
     this.surfaces(scene, camera);
     const VP = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
       [gPos, gNor, gDis] = this.gRT.textures;
@@ -801,6 +865,7 @@ export class Painter {
     };
     const hw = this.ten.width,
       hh = this.ten.height;
+    this.timer?.mark('Flow');
     this.run(this.m.mTensor, this.tenA, { ...surf, ldr: this.ldr.texture });
     this.run(this.m.mBlur, this.tenB, { src: this.tenA.texture, dir: new V2(unit / hw, 0) });
     this.run(this.m.mBlur, this.ten, { src: this.tenB.texture, dir: new V2(0, unit / hh) });
@@ -810,6 +875,7 @@ export class Painter {
 
     if (view !== 'post') this.strokes(surf, flow, ldr, dt, unit);
     if (view !== 'strokes') {
+      this.timer?.mark('Post filter');
       this.run(this.m.mKuw, this.kuw, {
         ldr,
         flow,
@@ -836,6 +902,7 @@ export class Painter {
         canvas: p.canvas,
         unit,
       });
+    this.timer?.mark('Finish');
     if (view === 'compare') {
       fin(this.postRT);
       const s = r.getSize(new V2()),
@@ -846,22 +913,25 @@ export class Painter {
       r.setScissorTest(false);
     } else fin(view === 'post' ? this.postRT : this.paint);
     restore();
+    this.timer?.stop();
   }
 
   private strokes(surf: Values, flow: THREE.Texture, ldr: THREE.Texture, dt: number, unit: number): void {
     const r = this.r,
       p = this.p,
-      s = Math.max(0.6, p.size);
+      s = this.fitPool(Math.max(0.6, p.size), unit),
+      rows = this.rows;
     if (this.brushDirty) {
       this.run(this.m.mBrush, this.brush, { dry: p.dry, square: p.square });
       this.brushDirty = false;
     }
+    this.timer?.mark('Update strokes');
     const widthPx = 36 * s * unit,
       lengthPx = 92 * s * p.length * unit,
-      spacing = new V3(19, 10.5, 6).multiplyScalar(s * unit),
+      spacing = new V3(...SPACING).multiplyScalar(s * unit),
       coverage = p.coverage;
     const [cur, nxt] = this.state;
-    this.set(this.mCount, { ...surf, s0: cur.textures[0], spacing, coverage });
+    this.set(this.mCount, { ...surf, s0: cur.textures[0], rows, spacing, coverage });
     const cc = r.getClearColor(new THREE.Color()),
       ca = r.getClearAlpha();
     r.setClearColor(0, 0);
@@ -881,6 +951,7 @@ export class Painter {
       ldr,
       flow,
       cnt: this.count.texture,
+      rows,
       dt,
       frame: this.frame,
       since: this.sinceReset,
@@ -889,6 +960,7 @@ export class Painter {
       wipe,
     });
     this.state = [nxt, cur];
+    this.timer?.mark('Draw strokes');
     this.run(this.m.mUnder, this.paint, {
       ldr,
       ground: new THREE.Color().setHex(p.ground, THREE.LinearSRGBColorSpace),
@@ -898,6 +970,7 @@ export class Painter {
       s0: nxt.textures[0],
       s1: nxt.textures[1],
       s2: nxt.textures[2],
+      rows,
       flow,
       brush: this.brush.texture,
       widthPx,

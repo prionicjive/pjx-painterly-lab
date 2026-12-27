@@ -196,6 +196,15 @@ input[type='range'] {
   font-size: 14px;
   margin: 0;
 }
+#timings {
+  margin: 8px 0;
+  overflow-x: auto;
+  font-size: 12px;
+  color: var(--soft);
+}
+#timings:empty {
+  display: none;
+}
 @media (max-width: 700px) {
   main {
     display: block;
