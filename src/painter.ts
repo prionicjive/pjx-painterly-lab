@@ -17,7 +17,7 @@ const N = 256, // strokes in one row of the pool
   SPACING = [23.75, 10.5, 6, 3.2], // pixels between strokes of each brush
   SHARE = [1, 1, 0.8, 0.15], // how much of the picture each brush has slots for; the finest goes only on small shapes
   SPARE = 1.6; // slots per stroke wanted: a cell may hold 1.6 times its share, and new strokes need empty slots
-const OVER = 1.07; // paint a little past the frame so strokes enter from outside it
+export const OVER = 1.07; // paint a little past the frame so strokes enter from outside it
 const V3 = THREE.Vector3,
   V2 = THREE.Vector2;
 
@@ -46,6 +46,29 @@ export interface PaintSettings extends BrushStyle {
   repaint: number;
   warm: number;
   canvas: number;
+}
+/** Everything the painter reads to paint one frame. `render` makes it from a scene; `FrameReader` from a bare picture. */
+export interface Frame {
+  /** The finished picture: display colours, mipmapped, `OVER` times the visible size on each side. */
+  picture: THREE.Texture;
+  /** For each pixel, the point it shows (`w`: object id, 0 = sky), the way its surface faces, and its move since last frame. `motion.w` is how far
+   *  it turned about its normal, in radians. */
+  position: THREE.Texture;
+  normal: THREE.Texture;
+  motion: THREE.Texture;
+  /** From those points to the screen, and the camera's place among them. */
+  viewProjection: THREE.Matrix4;
+  eye: THREE.Vector3;
+  /** The camera's right and up, among the same points. */
+  right: THREE.Vector3;
+  up: THREE.Vector3;
+  far: number;
+  /** World size of a pixel at distance 1. */
+  pixel: number;
+  /** Rough size of the scene; sets the scale of the Swirl flow. */
+  scale: number;
+  /** 1 = objects have no ids, so strokes stop where the picture's colour changes. */
+  byColour: number;
 }
 type Values = Record<string, unknown>;
 type Target = THREE.WebGLRenderTarget;
@@ -92,7 +115,7 @@ ivec2 cellTexel(vec2 uv,int L){return ivec2(cellOf(uv,L))+ivec2(L==0?0:L==1?256:
 const LAYER = `uniform ivec4 rows; int layerOf(int y){return y<rows.x?0:y<rows.y?1:y<rows.z?2:3;}
 const float SIZES[4]=float[4](${SIZES.map((s) => s.toFixed(4)).join()});\n`;
 
-function pass(frag: string, uniforms: Values, n = 1): THREE.RawShaderMaterial {
+export function pass(frag: string, uniforms: Values, n = 1): THREE.RawShaderMaterial {
   return new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: FS_VERT,
@@ -506,7 +529,7 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
       SURF +
       LAYER +
       `in vec3 position;uniform sampler2D s0,s1,s2,flow;uniform float widthPx,lengthPx,curl,vary,loose;
-out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;
+out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;flat out vec3 vBase;
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
 void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?rows.y:0));vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
  vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);if(q.z<=0.)return;
@@ -520,12 +543,12 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?
  S s=surf(clamp(q.xy,0.,1.));
  vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vP=a.xyz;vN=s.N;vId=s.id;vLife=a.w;vR=r;vHalf=Ln*pxW*q.z;
  float neat=L==3?.5:1.;vLoose=loose*neat;   // the finest brush keeps to its shape and colour
- vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
+ vBase=b.rgb;vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
  gl_Position=vec4(p/res*2.-1.,0.,1.);}`,
     HEAD +
       SURF +
-      `in vec2 vT;flat in vec3 vC,vP,vN;flat in vec4 vR;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush;uniform float vary;
+      `in vec2 vT;flat in vec3 vC,vP,vN;flat in vec4 vR;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush,ldr;uniform float vary,byColour,colourLod;flat in vec3 vBase;
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
 void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,vR.z>.5?vT.y:1.-vT.y);vec4 b=texture(brush,bt);float a=smoothstep(.15,.6,b.a);
  float grown=clamp(abs(vLife),0.,1.);if(vLife>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
@@ -534,6 +557,7 @@ void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,vR.z>.5?vT.y
  vec2 to=vPx-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(vLoose*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
  S s=surf(at);if((s.id<.5)!=(vId<.5))discard;
  if(vId>.5){float off=abs(dot(s.P-vP,vN)),tol=vHalf*(abs(s.id-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
+ if(byColour>0.){a*=1.-smoothstep(.16,.34,distance(textureLod(ldr,at,colourLod).rgb,vBase))*byColour;if(a<.01)discard;}
  vec3 c=vC*(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*a,0.,0.,a);}`,
     {
       ...surf,
@@ -547,6 +571,9 @@ void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,vR.z>.5?vT.y
       rows: new THREE.Vector4(),
       flow: null,
       brush: null,
+      ldr: null,
+      byColour: 0,
+      colourLod: 0,
       widthPx: 1,
       lengthPx: 1,
       curl: 1,
@@ -580,6 +607,8 @@ export class Painter {
   samples = 4;
   /** Set this to time each part of a frame on the GPU. */
   timer: PassTimer | null = null;
+  /** Changes what the painter knows about a scene before it paints it. For testing how little it can work from. */
+  filter: ((frame: Frame) => Frame) | null = null;
   w = 0;
   h = 0;
   frame = 0;
@@ -849,15 +878,10 @@ export class Painter {
     exposure = 1,
   ): void {
     const r = this.r,
-      p = this.p,
-      unit = this.h / OVER / 800;
-    dt = Math.min(dt, 0.1);
-    const auto = r.autoClear,
+      auto = r.autoClear,
       tm = r.toneMapping;
     r.autoClear = false;
     r.toneMapping = THREE.NoToneMapping;
-    this.frame++;
-    this.sinceReset += dt;
     const P = camera.projectionMatrix,
       P0 = P.clone();
     P.elements[0] /= OVER;
@@ -883,36 +907,66 @@ export class Painter {
 
     this.timer?.mark('Surfaces');
     this.surfaces(scene, camera);
-    const VP = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-      [gPos, gNor, gDis] = this.gRT.textures;
+    const right = new V3(),
+      up = new V3();
+    camera.matrixWorld.extractBasis(right, up, new V3());
+    const [position, normal, motion] = this.gRT.textures,
+      frame: Frame = {
+        picture: this.ldr.texture,
+        position,
+        normal,
+        motion,
+        viewProjection: new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+        eye: new V3().setFromMatrixPosition(camera.matrixWorld),
+        right,
+        up,
+        far: camera.far,
+        pixel: 2 / (camera.projectionMatrix.elements[5] * this.h),
+        scale: this.scale,
+        byColour: 0,
+      };
+    this.paintFrame(this.filter ? this.filter(frame) : frame, dt, view, split, target);
+    restore();
+  }
+
+  /** Paint one frame from what is known about it. The textures must fit the last `setSize`, with its margin. */
+  paintFrame(frame: Frame, dt: number, view: View = 'strokes', split = 0.5, target: Target | null = null): void {
+    const r = this.r,
+      p = this.p,
+      unit = this.h / OVER / 800,
+      auto = r.autoClear;
+    dt = Math.min(dt, 0.1);
+    r.autoClear = false;
+    this.frame++;
+    this.sinceReset += dt;
     const surf = {
-      gPos,
-      gNor,
-      gDis,
-      VP,
-      IVP: VP.clone().invert(),
-      cam: new V3().setFromMatrixPosition(camera.matrixWorld),
-      skyR: camera.far * 0.9,
-      pxW: 2 / (camera.projectionMatrix.elements[5] * this.h),
+      gPos: frame.position,
+      gNor: frame.normal,
+      gDis: frame.motion,
+      VP: frame.viewProjection,
+      IVP: frame.viewProjection.clone().invert(),
+      cam: frame.eye,
+      skyR: frame.far * 0.9,
+      pxW: frame.pixel,
       res: new V2(this.w, this.h),
     };
     const hw = this.ten.width,
       hh = this.ten.height;
     this.timer?.mark('Flow');
-    this.run(this.m.mTensor, this.tenA, { ...surf, ldr: this.ldr.texture });
+    this.run(this.m.mTensor, this.tenA, { ...surf, ldr: frame.picture });
     this.run(this.m.mBlur, this.tenB, { src: this.tenA.texture, dir: new V2(unit / hw, 0) });
     this.run(this.m.mBlur, this.ten, { src: this.tenB.texture, dir: new V2(0, unit / hh) });
     this.run(this.m.mFlow, this.flow, {
       ...surf,
       ten: this.ten.texture,
       swirl: p.swirl,
-      worldScale: this.scale,
+      worldScale: frame.scale,
       smallPx: 16 * p.size * unit, // half the width of the window that looks for small shapes, in this target's pixels
     });
     const flow = this.flow.texture,
-      ldr = this.ldr.texture;
+      ldr = frame.picture;
 
-    if (view !== 'post') this.strokes(camera, surf, flow, ldr, dt, unit);
+    if (view !== 'post') this.strokes(frame, surf, dt, unit);
     if (view !== 'strokes') {
       this.timer?.mark('Post filter');
       this.run(this.m.mKuw, this.kuw, {
@@ -951,19 +1005,14 @@ export class Painter {
       fin(this.paint);
       r.setScissorTest(false);
     } else fin(view === 'post' ? this.postRT : this.paint);
-    restore();
+    r.autoClear = auto;
     this.timer?.stop();
   }
 
-  private strokes(
-    camera: THREE.Camera,
-    surf: Values,
-    flow: THREE.Texture,
-    ldr: THREE.Texture,
-    dt: number,
-    unit: number,
-  ): void {
-    const r = this.r,
+  private strokes(frame: Frame, surf: Values, dt: number, unit: number): void {
+    const { picture: ldr, byColour, right, up } = frame,
+      flow = this.flow.texture,
+      r = this.r,
       p = this.p,
       s = this.fitPool(Math.max(0.6, p.size), unit),
       rows = this.rows.slice(1);
@@ -987,9 +1036,6 @@ export class Painter {
     r.setClearColor(cc, ca);
     const wipe = this.wipe;
     this.wipe = false;
-    const right = new V3(),
-      up = new V3();
-    camera.matrixWorld.extractBasis(right, up, new V3());
     this.run(this.m.mUpdate, nxt, {
       ...surf,
       spacing,
@@ -1024,6 +1070,9 @@ export class Painter {
       rows,
       flow,
       brush: this.brush.texture,
+      ldr,
+      byColour,
+      colourLod: Math.max(0, Math.log2(3 * unit)),
       widthPx,
       lengthPx,
       curl: p.curl,

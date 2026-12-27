@@ -19,6 +19,7 @@ Started 27 December 2026. Reasons marked "expected" have not been measured.
 - **Paint like a painter.** Lost and found edges, colour mixing between neighbouring strokes, deliberate light and shadow colour, and accents placed last. This is what would make the look distinctive.
 - **Harder test scenes. Started.** Six ready-made models are on the lab page: a scanned face, a walking knight, flowers in glass, a chess set, a street and a lantern at night. Still missing: a realistic face with open eyes, a textured room, and dense foliage.
 - **Fast motion.** On the dancers, about one stroke in seven is replaced every 1/6 s, because figures move across a counting grid that is fixed on the screen and crowded cells drop strokes. Shorter strokes or stretched births on fast limbs, and motion tracking for morph targets.
+- **Paint any game.** It works from the screen alone, but paint slips on plain areas. See "Painting from a finished picture" in the technique notes. Next: time it on real GPUs, then try a plug-in for one engine, which can supply motion vectors and paint before the score bar and menus are drawn.
 - **Quality levels.** Adjust stroke count and resolution to hold a frame time on laptops and phones.
 - **Drop-in package.** `dispose()`, a small public API and a minimal example.
 - **WebGPU port.** Not for speed: updating strokes, the part compute shaders suit, is only about 0.1 ms on an RTX 4080. Revisit it to fit projects that use `WebGPURenderer`. The shaders would need rewriting.

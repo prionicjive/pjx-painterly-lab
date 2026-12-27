@@ -71,6 +71,27 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - On the walking knight's rigid parts, usual slip went from 2.1° to 0.6°.
 - Frame time, run back to back with the version before: no change on the RTX 4080 (within 2%, both ways). On the M5 laptop, on battery, painted frames took about 1% longer on average; most were within 2%, and the largest rise was Tokyo, 13.0 to 13.6 ms. Ballroom in Dabs went from 11.8 to 12.0 ms and in Swirl from 19.4 to 19.5.
 
+## Painting from a finished picture
+
+27 December 2026, `tools/capture.mjs --given ...`, Dabs, 480 x 270. The painter is told less and less about the same scene. "Follows" is how closely the paint on a surface matches itself four frames earlier as the camera swings (1 = unchanged). "Slide" and "slip" are as above.
+
+| The painter gets | Ballroom, follows / slide | Tabletop, follows / slide | Valley, follows / slide | Ballroom, usual slip / worst tenth |
+|---|---|---|---|---|
+| Full scene | 0.50 / 0.01 | 0.56 / 0.01 | 0.55 / 0.00 | 1.8° / 8.8° |
+| Picture, depth and motion | 0.39 / 0.00 | 0.37 / 0.00 | 0.25 / 0.00 | 2.7° / 10.6° |
+| Picture and depth | 0.06 / 0.11 | 0.11 / 0.58 | 0.13 / 0.07 | 4.9° / 15.6° |
+| Picture only | 0.10 / 0.07 | 0.11 / 0.44 | 0.23 / 0.00 | 6.0° / 18.3° |
+
+- A still looks nearly the same from the picture alone. Colour edges are enough to steer strokes and choose brushes. The canvas stays covered (0.1-0.3% bare).
+- Motion is what is missed. Without it, the painter has to guess motion by comparing pictures, and plain areas (walls, a tabletop, water) give it nothing to compare. The paint there slips.
+- The guess was typically 0.2-0.5 pixels a frame off, and 0.8-1.5 in the worst tenth, where the true motion was typically 0.7-1.1. These scenes are nearly untextured, so they are hard cases for it.
+- Depth without motion does not help. A game that hands over motion vectors gets most of the way to the full scene.
+- Strokes turn with their surface only when motion is supplied. Reading the turn from guessed motion made slip worse (7.5° against 6.0°).
+- With low `follows`, slide says little: it only compares two weak matches.
+- A real game works: 190 frames of FreeDoom, painted from its screen alone. The score bar and weapon get painted too, and small text becomes unreadable.
+- Frame time on the RTX 4080, Taylor's own game window (2416 x 1440, painted at 1794 x 1069), Dabs: 2.0 ms. By pass: read picture 0.42 (finding the motion), flow 0.09, update strokes 0.11, draw strokes 1.26, finish 0.02. So it costs about the same as painting a scene, whose surface pass (0.1-0.35 ms) is replaced by reading the picture. The search stops early on pictures that hardly change, so fast motion may cost slightly more.
+- That is painting alone. Capturing a window through the browser adds a delay and a frame-rate limit, which have not been measured.
+
 ## Frame time
 
 27 December 2026, from the lab page's speed test. The laptop is a 15-inch MacBook Air (M5) at 1718 x 1222. The desktop has an RTX 4080 and ran at 1914 x 1097, the same number of pixels. "After" is with brush size by detail, above. The split by pass is from the "after" run.

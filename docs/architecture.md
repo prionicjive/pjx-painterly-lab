@@ -72,6 +72,18 @@ An empty slot tries four random places and starts a stroke at the one that is th
 - For a mesh with several materials, only the first one's side and alpha cut-out are used.
 - There is no `dispose()` yet.
 
+## Painting a finished picture
+
+`Painter.render()` turns a scene into a `Frame` (picture, position, normal, motion) and calls `paintFrame()`. `FrameReader` (`src/frame-reader.ts`) makes a `Frame` from a picture alone, so the painter can work on a game window or a video:
+
+1. **Motion.** Each picture is compared with the last, coarse to fine, at up to about 300 pixels high. `MATCH` finds each pixel's move and how firmly the picture fixes it. `SPREAD` lets neighbours of similar colour settle on one, so an edge's missing direction is filled in by other edges. A supplied motion texture skips this.
+2. **Place.** `LIFT` puts the picture on a flat sheet one unit from the camera, or at its true distance if depth is supplied. Positions are in the camera's own space, so camera movement is just more motion. The spin comes from how supplied motion varies between neighbouring pixels, and is zero when the motion was guessed.
+3. **Edges.** There are no object ids, so `byColour` makes strokes stop where the picture's colour changes.
+
+There is no sky: everything has id 1. The slow flow in quiet areas is fixed to the screen here, not the world.
+
+`Blinkers` cuts a real scene down to picture, depth or motion as a `painter.filter`, for comparisons. `frames.html` (`src/frames.ts`) is the page that paints a shared window, video or picture.
+
 ## Measuring
 
 - `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most.

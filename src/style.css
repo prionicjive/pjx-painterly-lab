@@ -234,3 +234,18 @@ input[type='range'] {
     border: 0;
   }
 }
+canvas.fit {
+  object-fit: contain;
+  cursor: default;
+}
+.note {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+a {
+  color: inherit;
+}
+#rate {
+  margin: 0 0 8px;
+  font-variant-numeric: tabular-nums;
+}
