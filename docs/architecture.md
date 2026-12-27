@@ -25,9 +25,9 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 
 ### Skipping buried paint
 
-About 17 strokes lie on each pixel in Dabs and 40 in Swirl, but only the last few show. A stroke's place in the pool sets its depth, later ones nearer. `mCore` draws the three broader brushes topmost first and writes depth only where the paint is fully solid. `mStroke` then paints in the usual order, and the depth test throws away everything below that before its shader runs. The picture is the same as without it, to within rounding.
+About 17 strokes lie on each pixel in Dabs and 40 in Swirl, but only the last few show. A stroke's place in the pool sets its depth, later ones nearer. `mCore` draws the two broader brushes topmost first and writes depth only where the paint is fully solid. `mStroke` then paints in the usual order, and the depth test throws away everything below that before its shader runs. The picture is the same as without it, to within rounding.
 
-`mCore` and `mStroke` share their shader text and uniforms, and `CORE` marks what differs. Both must place a stroke's edges and decide its alpha in the same way. `painter.skipHidden` sets how many brushes take part (3), and 0 turns it off.
+`mCore` and `mStroke` share their shader text and uniforms, and `CORE` marks what differs. Both must place a stroke's edges and decide its alpha in the same way. `painter.skipHidden` sets how many brushes take part (2), and 0 turns it off.
 
 ## A stroke
 

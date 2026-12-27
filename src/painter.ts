@@ -726,7 +726,7 @@ export class Painter {
   private readonly m: ReturnType<typeof makeMaterials>;
   /** How many brushes, from the broadest, may hide the paint under them so that it is skipped. 0 draws everything. It changes
    *  the speed, not the picture: each brush added skips more pixels, but its strokes are worked out twice. */
-  skipHidden = 3;
+  skipHidden = 2;
   private readonly sCount: THREE.Scene;
   private readonly mCount: THREE.RawShaderMaterial;
   private readonly sStroke: THREE.Scene;

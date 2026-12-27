@@ -430,16 +430,11 @@ function start(): void {
           one('dancers', 'Dabs'),
           one('dancers', 'Swirl'),
           one('dancers', 'Dabs', 'brush size 0.6', () => (painter.p.size = 0.6)),
-          // How much skipping buried paint saves, and whether the fine brush is worth including.
-          ...[0, 2].flatMap((n) => {
-            const name = n ? `only ${n} brushes hide paint` : 'buried paint drawn too';
-            return [
-              one('dancers', 'Swirl', name, () => (painter.skipHidden = n)),
-              one('dancers', 'Dabs', 'brush size 0.6, ' + name, () => {
-                painter.p.size = 0.6;
-                painter.skipHidden = n;
-              }),
-            ];
+          // How much skipping buried paint saves.
+          one('dancers', 'Swirl', 'buried paint drawn too', () => (painter.skipHidden = 0)),
+          one('dancers', 'Dabs', 'brush size 0.6, buried paint drawn too', () => {
+            painter.p.size = 0.6;
+            painter.skipHidden = 0;
           }),
           // The same scene with one thing changed at a time, to show what costs the most.
           one('dancers', 'Dabs', 'not painted', () => (st.view = 'scene')),
