@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Painterly scene lab</title>
+    <meta name="description" content="Any 3D scene, painted live with brushstrokes that stick to its surfaces." />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700&family=Gloock&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main>
+      <section id="stage">
+        <canvas id="c" aria-label="Painted 3D scene. Drag to orbit, scroll to zoom."></canvas>
+        <button id="bar" hidden aria-label="Move the divider with the arrow keys"></button
+        ><span class="tag" id="tagL" hidden>Post-processing only</span
+        ><span class="tag" id="tagR" hidden>Sampled brushstrokes</span>
+        <div id="msg" role="status">Loading the scene…</div>
+      </section>
+      <aside>
+        <h1>Painterly scene lab</h1>
+        <p>Drag to orbit, scroll to zoom.</p>
+        <fieldset>
+          <legend>Show</legend>
+          <div class="pick" id="view"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Scene</legend>
+          <div class="pick">
+            <div id="scene"></div>
+            <label class="file" id="drop" title="Open a .glb model or a picture"
+              >Open your own<input
+                type="file"
+                id="file"
+                accept=".glb,image/*"
+                aria-label="Open your own .glb model or picture"
+            /></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Brush</legend>
+          <div class="pick" id="style"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Paint</legend>
+          <div id="sliders"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Motion</legend>
+          <div class="pick">
+            <button id="drift" aria-pressed="true">Camera drift</button
+            ><button id="play" aria-pressed="true">Scene moving</button
+            ><button id="again" style="grid-column: 1/-1">Paint it again from blank</button>
+          </div>
+        </fieldset>
+        <p id="fps"></p>
+      </aside>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

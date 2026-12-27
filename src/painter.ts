@@ -1,0 +1,911 @@
+// Painter: turns any three.js scene into a painting.
+//
+// It never looks at the scene's materials or needs anything authored. Per frame it reads only:
+//   colour, world position, normal, and how far each surface point moved since the last frame.
+// Every modern engine already has these (motion vectors + depth give the last one).
+//
+// Route "strokes": a pool of 65,536 brushstrokes lives on the GPU. Each remembers a WORLD position, a
+//   colour and a direction. It rides its surface; when hidden it dries off; where the canvas
+//   thins out, new ones are laid down. Nothing is ever re-scattered.
+// Route "post": anisotropic Kuwahara filter + bristle texture dragged along the same flow field.
+// Both end in the same finishing pass (paint relief, canvas, colour grade).
+import * as THREE from 'three';
+
+const N = 256,
+  ROWS = [0, 16, 80, 256]; // pool is N x N, split into three brush sizes by row
+const OVER = 1.07; // paint a little past the frame so strokes enter from outside it
+const V3 = THREE.Vector3,
+  V2 = THREE.Vector2;
+
+export type View = 'strokes' | 'post' | 'compare' | 'scene';
+export type StyleName = 'Dabs' | 'Swirl' | 'Knife' | 'Dry';
+export interface BrushStyle {
+  size: number;
+  length: number;
+  curl: number;
+  swirl: number;
+  relief: number;
+  vary: number;
+  /** 0 = loaded with paint, 1 = nearly dry, so the bristles break up. */
+  dry: number;
+  /** Tip shape: 2 is round, 9 is nearly rectangular. */
+  square: number;
+  sat: number;
+  /** Colour of the toned canvas under the paint. */
+  ground: number;
+  /** How many pixels paint may spill past an edge. */
+  loose: number;
+}
+export interface PaintSettings extends BrushStyle {
+  coverage: number;
+  /** Share of strokes redone each second even when nothing moves. */
+  repaint: number;
+  warm: number;
+  canvas: number;
+}
+type Values = Record<string, unknown>;
+type Target = THREE.WebGLRenderTarget;
+interface Previous {
+  m: THREE.Matrix4;
+  s: THREE.Matrix4 | null;
+}
+const uniformsOf = (values: Values): Record<string, THREE.IUniform> =>
+  Object.fromEntries(Object.entries(values).map(([k, value]) => [k, { value }]));
+
+const FS_VERT = `precision highp float; in vec3 position; out vec2 uv;
+void main(){ uv=position.xy*.5+.5; gl_Position=vec4(position.xy,0.,1.); }`;
+
+const HEAD = `precision highp float; precision highp int; precision highp sampler2D;
+float h11(float p){p=fract(p*.1031);p*=p+33.33;p*=p+p;return fract(p);}
+float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+vec4 h42(vec2 p){vec4 q=fract(vec4(p.xyxy)*vec4(.1031,.1030,.0973,.1099));q+=dot(q,q.wzxy+33.33);return fract((q.xxyz+q.yzzw)*q.zywx);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+1.),f.x),f.y);}
+float h31(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+float vn3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
+            mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+1.),f.x),f.y),f.z);}
+uvec4 pcg(uvec4 v){v=v*1664525u+1013904223u;v.x+=v.y*v.w;v.y+=v.z*v.x;v.z+=v.x*v.y;v.w+=v.y*v.z;v^=v>>16u;v.x+=v.y*v.w;v.y+=v.z*v.x;v.z+=v.x*v.y;v.w+=v.y*v.z;return v;}
+vec4 rnd4(ivec2 p,float f,int k){return vec4(pcg(uvec4(p.x,p.y,int(f),k)))/4294967296.;}
+float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
+`;
+// Shared access to the surface seen at a screen position. Sky becomes a very distant dome.
+const SURF = `
+uniform sampler2D gPos,gNor,gDis; uniform mat4 VP,IVP; uniform vec3 cam; uniform float skyR,pxW; uniform vec2 res;
+vec3 proj(vec3 P){vec4 c=VP*vec4(P,1.);return vec3(c.xy/max(c.w,1e-5)*.5+.5,c.w);}
+vec3 skyP(vec2 uv){vec4 a=IVP*vec4(uv*2.-1.,1.,1.);return cam+normalize(a.xyz/a.w-cam)*skyR;}
+struct S{vec3 P;vec3 N;vec3 D;float id;};
+S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec4 a=texelFetch(gPos,p,0);S s;s.id=a.w;
+ if(a.w<.5){s.P=skyP(uv);s.N=normalize(cam-s.P);s.D=vec3(0.);}
+ else{s.P=a.xyz;s.N=texelFetch(gNor,p,0).xyz;s.D=texelFetch(gDis,p,0).xyz;}return s;}
+`;
+const CELL = `
+uniform vec3 spacing; uniform float coverage;
+vec2 cellOf(vec2 uv,int L){return floor(uv*res/(2.*spacing[L]));}
+ivec2 cellTexel(vec2 uv,int L){return ivec2(cellOf(uv,L))+ivec2(L==0?0:L==1?256:512,0);}
+`;
+const LAYER = `const ivec4 ROWS=ivec4(${ROWS.join(',')}); int layerOf(int y){return y<ROWS.y?0:y<ROWS.z?1:2;}\n`;
+
+function pass(frag: string, uniforms: Values, n = 1): THREE.RawShaderMaterial {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: FS_VERT,
+    uniforms: uniformsOf(uniforms),
+    fragmentShader:
+      HEAD +
+      'in vec2 uv;\n' +
+      Array.from({ length: n }, (_, i) => `layout(location=${i}) out vec4 o${i};\n`).join('') +
+      frag,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+  });
+}
+
+export const STYLES: Record<StyleName, BrushStyle> = {
+  Dabs: {
+    size: 1,
+    length: 0.8,
+    curl: 0.6,
+    swirl: 0.15,
+    relief: 0.8,
+    vary: 0.55,
+    dry: 0.25,
+    square: 2.6,
+    sat: 1.18,
+    ground: 0xb98a5e,
+    loose: 4,
+  },
+  Swirl: {
+    size: 0.9,
+    length: 1.9,
+    curl: 1,
+    swirl: 0.9,
+    relief: 1.2,
+    vary: 0.7,
+    dry: 0.35,
+    square: 5,
+    sat: 1.3,
+    ground: 0x3f5a78,
+    loose: 5,
+  },
+  Knife: {
+    size: 1.7,
+    length: 1.0,
+    curl: 0.1,
+    swirl: 0.1,
+    relief: 1.1,
+    vary: 0.35,
+    dry: 0.12,
+    square: 9,
+    sat: 1.1,
+    ground: 0x9a6a50,
+    loose: 7,
+  },
+  Dry: {
+    size: 1.15,
+    length: 1.5,
+    curl: 0.5,
+    swirl: 0.1,
+    relief: 0.45,
+    vary: 0.3,
+    dry: 0.85,
+    square: 6,
+    sat: 0.92,
+    ground: 0xe6d9c0,
+    loose: 8,
+  },
+};
+
+function makeMaterials() {
+  const t = null,
+    m4 = () => new THREE.Matrix4();
+  const surf = () => ({
+    gPos: t,
+    gNor: t,
+    gDis: t,
+    VP: m4(),
+    IVP: m4(),
+    cam: new V3(),
+    skyR: 1,
+    pxW: 1,
+    res: new V2(),
+  });
+
+  // Surface pass: works for rigid, skinned, instanced and morphing meshes alike.
+  const gmat = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    side: THREE.DoubleSide,
+    blending: THREE.NoBlending,
+    uniforms: {
+      uPrev: { value: m4() },
+      uPrevSkin: { value: m4() },
+      uPrevBones: { value: null },
+      uId: { value: 1 },
+      uSide: { value: 0 },
+      uMap: { value: null },
+      uAlpha: { value: 0 },
+    },
+    vertexShader: `
+#include <common>
+#include <morphtarget_pars_vertex>
+#include <skinning_pars_vertex>
+out vec3 vW,vD,vN; out vec2 vU; uniform mat4 uPrev,uPrevSkin; uniform highp sampler2D uPrevBones;
+mat4 pb(float i){int s=textureSize(uPrevBones,0).x,j=int(i)*4,x=j%s,y=j/s;
+ return mat4(texelFetch(uPrevBones,ivec2(x,y),0),texelFetch(uPrevBones,ivec2(x+1,y),0),texelFetch(uPrevBones,ivec2(x+2,y),0),texelFetch(uPrevBones,ivec2(x+3,y),0));}
+void main(){
+#include <beginnormal_vertex>
+#include <morphnormal_vertex>
+#include <skinbase_vertex>
+#include <skinnormal_vertex>
+#include <begin_vertex>
+#include <morphtarget_vertex>
+ vec3 rest=transformed; vU=uv;
+#include <skinning_vertex>
+ vec4 q=vec4(transformed,1.),o=q; vec3 n=objectNormal;
+#ifdef USE_INSTANCING
+ q=instanceMatrix*q; o=q; n=mat3(instanceMatrix)*n;
+#endif
+ vec4 w=modelMatrix*q; vec3 was=(uPrev*o).xyz;
+#ifdef USE_SKINNING
+ vec4 b=bindMatrix*vec4(rest,1.);
+ was=(uPrevSkin*(pb(skinIndex.x)*b*skinWeight.x+pb(skinIndex.y)*b*skinWeight.y+pb(skinIndex.z)*b*skinWeight.z+pb(skinIndex.w)*b*skinWeight.w)).xyz;
+#endif
+ vW=w.xyz; vD=w.xyz-was; vN=transpose(inverse(mat3(modelMatrix)))*n; gl_Position=projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `layout(location=0) out vec4 o0; layout(location=1) out vec4 o1; layout(location=2) out vec4 o2;
+in vec3 vW,vD,vN; in vec2 vU; uniform float uId,uAlpha; uniform int uSide; uniform sampler2D uMap;
+void main(){ if((uSide==0&&!gl_FrontFacing)||(uSide==1&&gl_FrontFacing))discard; if(uAlpha>0.&&texture(uMap,vU).a<uAlpha)discard;
+ vec3 n=normalize(vN+1e-9); if(dot(n,cameraPosition-vW)<0.)n=-n; o0=vec4(vW,uId); o1=vec4(n,1.); o2=vec4(vD,1.); }`,
+  });
+
+  const mResolve = pass(
+    `uniform sampler2D src; uniform float exposure;
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+void main(){vec3 c=aces(max(texture(src,uv).rgb,0.)*exposure*.8);c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));o0=vec4(c,1.);}`,
+    { src: t, exposure: 1 },
+  );
+
+  // Structure tensor of colour AND form, so strokes follow a curved wall even when it is one flat colour.
+  const mTensor = pass(
+    SURF +
+      `uniform sampler2D ldr;
+void main(){vec2 e=1.5/res;vec3 gx=vec3(0.),gy=vec3(0.);
+ for(int i=-1;i<=1;i++){float w=i==0?2.:1.;float k=float(i);
+  gx+=w*(textureLod(ldr,uv+vec2(e.x,k*e.y),1.).rgb-textureLod(ldr,uv+vec2(-e.x,k*e.y),1.).rgb);
+  gy+=w*(textureLod(ldr,uv+vec2(k*e.x,e.y),1.).rgb-textureLod(ldr,uv+vec2(k*e.x,-e.y),1.).rgb);}
+ vec2 d=2./res;S a=surf(uv+vec2(d.x,0.)),b=surf(uv-vec2(d.x,0.)),c=surf(uv+vec2(0.,d.y)),f=surf(uv-vec2(0.,d.y));
+ vec3 nx=a.N-b.N,ny=c.N-f.N; float zx=log(distance(a.P,cam)/distance(b.P,cam)),zy=log(distance(c.P,cam)/distance(f.P,cam));
+ zx=clamp(zx*6.,-1.,1.);zy=clamp(zy*6.,-1.,1.); if(abs(zx)<.12)zx=0.; if(abs(zy)<.12)zy=0.;
+ vec3 T=vec3(dot(gx,gx),dot(gy,gy),dot(gx,gy))*.25+vec3(dot(nx,nx),dot(ny,ny),dot(nx,ny))*.3+vec3(zx*zx,zy*zy,zx*zy)*.6;
+ o0=vec4(T,length(gx)+length(gy)+.8*(abs(zx)+abs(zy))+.35*(length(nx)+length(ny)));}`,
+    { ...surf(), ldr: t },
+  );
+  const mBlur = pass(
+    `uniform sampler2D src;uniform vec2 dir;
+void main(){vec4 s=vec4(0.);float W=0.;for(int i=-6;i<=6;i++){float w=exp(-float(i*i)/14.);s+=w*texture(src,uv+dir*float(i));W+=w;}o0=s/W;}`,
+    { src: t, dir: new V2() },
+  );
+  const mFlow = pass(
+    SURF +
+      `uniform sampler2D ten;uniform float swirl,worldScale;
+void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(ten,uv,4.5);
+ vec3 T=a.xyz+b.xyz*.25+c.xyz*.08; vec2 d=-vec2(T.x-T.y,2.*T.z);          // direction ALONG edges, as a doubled angle
+ float A=length(d)/(T.x+T.y+1e-6);
+ S s=surf(uv);vec3 q=s.id<.5?(s.P-cam)/skyR*5.:s.P/worldScale*5.;          // quiet areas: a slow flow fixed in the world
+ float e=.02,n0=vn3(q);vec4 px=vec4(IVP[0].xyz,0.);vec3 rx=normalize((skyP(uv+vec2(.01,0.))-skyP(uv))),ry=normalize((skyP(uv+vec2(0.,.01))-skyP(uv)));
+ vec2 g=vec2(vn3(q+rx*e)-n0,vn3(q+ry*e)-n0)/e;vec2 tg=normalize(vec2(-g.y,g.x)+1e-5);
+ vec2 quiet=mix(vec2(1.,0.),vec2(tg.x*tg.x-tg.y*tg.y,2.*tg.x*tg.y),clamp(swirl,0.,1.));
+ d+=quiet*(.0006+.006*swirl);
+ o0=vec4(normalize(d+1e-9),A,mix(a.w,b.w,.35));}`,
+    { ...surf(), ten: t, swirl: 0, worldScale: 1 },
+  );
+
+  // One step in the life of every stroke.
+  const mUpdate = pass(
+    SURF +
+      CELL +
+      LAYER +
+      `uniform sampler2D s0,s1,s2,ldr,flow,cnt;uniform float dt,frame,since,repaint,widthPx;uniform bool wipe;
+float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==2?smoothstep(.10,.38,d):L==1?mix(.75,1.,smoothstep(.03,.2,d)):1.;return 4.*coverage*k;}
+vec3 pick(vec2 uv,int L){return textureLod(ldr,uv,max(0.,log2(widthPx*(L==0?1.:L==1?.5:.25))-2.2)).rgb;}
+void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
+ vec4 a=texelFetch(s0,ij,0),b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);float life=wipe?0.:a.w;
+ vec4 rnd=rnd4(ij,frame,0);
+ if(life!=0.){vec3 P=a.xyz;bool ok=false;vec2 q=proj(P).xy;S s=surf(q);
+  if(distance(P,cam)>skyR*.8){ok=s.id<.5;P=cam+normalize(P-cam)*skyR;q=proj(P).xy;}
+  else{float w=proj(P).z,tol=pxW*w*4./max(.2,dot(s.N,normalize(cam-s.P)));
+   float e0=s.id<.5?1e9:distance(s.P-s.D,P)+length(s.D)*.01;vec3 D=s.D;     // e0: still under the same pixel?
+   vec2 q1=q;S s1=s;for(int i=0;i<3;i++){q1=proj(P+D).xy;s1=surf(q1);D=s1.D;}
+   float e1=s1.id<.5?1e9:distance(s1.P-s1.D,P);
+   if(e0<=e1){D=s.D;s1=s;e1=e0;}
+   if(e1<tol){ok=true;P+=D;if(dot(D,D)>0.)P-=s1.N*dot(P-s1.P,s1.N);}
+   vec3 r=proj(P);q=r.xy;if(r.z<=0.)q=vec2(-9.);}
+  if(any(lessThan(q,vec2(-.03)))||any(greaterThan(q,vec2(1.03))))life=0.;
+  else if(life<0.)life=min(0.,life+dt*3.);
+  else{life=ok?min(1.,life+dt*(since<2.5?3.:9.)):life-dt*7.;if(life<=0.)life=0.;
+   vec2 qc=clamp(q,0.,1.);
+   if(ok){vec3 t=pick(qc,L);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+22.*distance(b.rgb,t))));
+  vec2 d=textureLod(flow,qc,0.).xy;c.xy=normalize(mix(c.xy,d,1.-exp(-dt*3.5))+1e-6);
+  float n=texelFetch(cnt,cellTexel(qc,L),0).r,T=want(qc,L);
+  if(n>T*1.6+1.&&rnd.x<(n-T*1.6)/n*dt*3.)life=-1.;
+  if(rnd.y<repaint*dt)life=-1.;}}
+  a=vec4(P,life);
+ }else{a=vec4(0.);
+  float start=L==0?0.:L==1?.45:1.;
+  if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.;
+   for(int i=0;i<4;i++){vec2 u=rnd4(ij,frame,i+1).xy;float T=want(u,L),n=texelFetch(cnt,cellTexel(u,L),0).r;
+  float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
+   if(need>.12){S s=surf(best);a=vec4(s.P,.01);b=vec4(pick(best,L),rnd.x);c=vec4(textureLod(flow,best,0.).xy,rnd.w,rnd.y);}}
+ }
+ o0=a;o1=b;o2=c;}`,
+    {
+      ...surf(),
+      spacing: new V3(),
+      coverage: 1,
+      s0: t,
+      s1: t,
+      s2: t,
+      ldr: t,
+      flow: t,
+      cnt: t,
+      dt: 0,
+      frame: 0,
+      since: 0,
+      repaint: 0,
+      widthPx: 1,
+      wipe: true,
+    },
+    3,
+  );
+
+  const mUnder = pass(
+    `uniform sampler2D ldr;uniform vec3 ground;void main(){vec3 c=textureLod(ldr,uv,4.5).rgb;float n=vn(uv*vec2(90.,14.))*.6+vn(uv*vec2(23.,40.))*.4;
+ o0=vec4(mix(c,ground*(.55+.6*luma(c)),.38+.2*n),1.);o1=vec4(.05*n,0.,0.,1.);}`,
+    { ldr: t, ground: new THREE.Color() },
+    2,
+  );
+
+  const mBrush = pass(
+    `uniform float dry,square;void main(){float k=floor(uv.x*4.),u=fract(uv.x*4.),v=uv.y*2.-1.,sd=k*17.3+3.;
+ float br=vn(vec2(v*22.+sd,u*2.2+sd))*.65+vn(vec2(v*52.+sd,u*3.+sd))*.35;
+ float u0=.05+.09*vn(vec2(v*9.+sd,1.)),u1=.96-(.08+.28*dry)*vn(vec2(v*13.,sd));
+ float a=smoothstep(u0-.03,u0+.03,u)*(1.-smoothstep(u1-.05,u1+.02,u));
+ float r=pow(max(0.,1.-pow(abs(u*2.-1.),square)),1./square)*.9;a*=1.-smoothstep(r-.12,r+.02,abs(v)+.10*(br-.5));
+ a*=mix(1.,smoothstep(-.12,.10,br-.72*dry*(.35+.65*u)+.05),step(.01,dry));
+ float ridge=smoothstep(.45,.95,abs(v)/max(r,.01))*.45+smoothstep(.6,.95,u)*.25;
+ o0=vec4(br,clamp(.25+.55*br+ridge,0.,1.),0.,a);}`,
+    { dry: 0, square: 3 },
+  );
+
+  // Route "post": anisotropic Kuwahara (Kyprianidis et al. 2009, polynomial weights 2010).
+  const mKuw = pass(
+    `uniform sampler2D ldr,flow;uniform vec2 res;uniform float radius;
+void main(){vec4 f=texture(flow,uv);float th=.5*atan(f.y,f.x),A=clamp(f.z,0.,1.),a=radius*(1.+A),b=radius/(1.+A),c=cos(th),s=sin(th);
+ mat2 SR=mat2(c/a,-s/b,s/a,c/b);int mx=int(sqrt(a*a*c*c+b*b*s*s)),my=int(sqrt(a*a*s*s+b*b*c*c));
+ float zeta=2./radius,eta=(zeta+cos(.58))/(sin(.58)*sin(.58));vec4 m[8];vec3 sg[8];vec3 c0=texture(ldr,uv).rgb;
+ for(int k=0;k<8;k++){m[k]=vec4(c0,1.)*.125;sg[k]=c0*c0*.125;}
+ for(int y=0;y<=my;y++)for(int x=-mx;x<=mx;x++){if(y==0&&x<=0)continue;vec2 v=SR*vec2(x,y);float r2=dot(v,v);if(r2>1.)continue;
+  vec2 o=vec2(x,y)/res;vec3 p=textureLod(ldr,uv+o,0.).rgb,q=textureLod(ldr,uv-o,0.).rgb;float w[8];float z,vx=zeta-eta*v.x*v.x,vy=zeta-eta*v.y*v.y;
+  z=max(0.,v.y+vx);w[0]=z*z;z=max(0.,-v.x+vy);w[2]=z*z;z=max(0.,-v.y+vx);w[4]=z*z;z=max(0.,v.x+vy);w[6]=z*z;
+  v=.70710678*vec2(v.x-v.y,v.x+v.y);vx=zeta-eta*v.x*v.x;vy=zeta-eta*v.y*v.y;
+  z=max(0.,v.y+vx);w[1]=z*z;z=max(0.,-v.x+vy);w[3]=z*z;z=max(0.,-v.y+vx);w[5]=z*z;z=max(0.,v.x+vy);w[7]=z*z;
+  float S=0.;for(int k=0;k<8;k++)S+=w[k];float g=exp(-3.125*r2)/max(S,1e-6);
+  for(int k=0;k<8;k++){float wk=w[k]*g;m[k]+=vec4(p*wk,wk);sg[k]+=p*p*wk;int j=(k+4)&7;m[j]+=vec4(q*wk,wk);sg[j]+=q*q*wk;}}
+ vec4 O=vec4(0.);for(int k=0;k<8;k++){vec3 M=m[k].rgb/m[k].w,V=abs(sg[k]/m[k].w-M*M);float w=1./(1.+pow(900.*(V.r+V.g+V.b),4.));O+=vec4(M,1.)*w;}
+ o0=vec4(O.rgb/max(O.w,1e-9),1.);}`,
+    { ldr: t, flow: t, res: new V2(), radius: 6 },
+  );
+  const mPost = pass(
+    `uniform sampler2D src,flow;uniform vec2 res;uniform float len,vary,grain;
+void main(){vec3 c=vec3(0.);float h=0.,W=0.;
+ for(int s=-1;s<=1;s+=2){vec2 p=uv*res,d=vec2(0.);for(int i=0;i<14;i++){vec4 f=texture(flow,p/res);float t=.5*atan(f.y,f.x);vec2 e=vec2(cos(t),sin(t))*float(s);
+   if(i>0&&dot(e,d)<0.)e=-e;d=e;float w=1.-float(i)/14.;c+=w*texture(src,p/res).rgb;h+=w*(vn(p/grain)*.6+vn(p/grain*2.3+9.)*.4);W+=w;p+=d*len/14.;}}
+ c/=W;h/=W;h=clamp((h-.5)*3.2+.5,0.,1.);c*=1.+(h-.5)*.34*vary;o0=vec4(c,1.);o1=vec4(h*.75,0.,0.,1.);}`,
+    { src: t, flow: t, res: new V2(), len: 20, vary: 0.5, grain: 2 },
+    2,
+  );
+
+  const mFinish = pass(
+    `uniform sampler2D col,hgt;uniform vec2 res;uniform float relief,sat,warm,canvas,unit;
+float H(vec2 p){float h=texture(hgt,p).r;vec2 q=p*res/unit*1.15;float w=.5+.25*(sin(q.x*2.1)*sin(q.y*1.05+3.14159*step(0.,sin(q.x*1.05)))+sin(q.y*2.1)*.6);return h*relief+w*canvas*.11*(1.-.6*smoothstep(.2,.8,h));}
+void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H(v+vec2(e.x,0.))-H(v-vec2(e.x,0.)),H(v+vec2(0.,e.y))-H(v-vec2(0.,e.y)));
+ vec3 n=normalize(vec3(-g*1.7*unit,1.)),l=normalize(vec3(-.55,.65,.75)),c=texture(col,v).rgb;
+ float d=dot(n,l)/l.z,sp=pow(max(0.,dot(n,normalize(l+vec3(0.,0.,1.)))),60.);float y=luma(c);
+ c=mix(vec3(y),c,sat);c+=warm*mix(vec3(-.022,-.004,.035),vec3(.03,.012,-.03),smoothstep(.15,.8,y));
+ c*=mix(1.,d,.62);c+=max(0.,sp-.42)*.10*relief;o0=vec4(clamp(c,0.,1.),1.);}`,
+    { col: t, hgt: t, res: new V2(), relief: 1, sat: 1, warm: 0, canvas: 0.5, unit: 1 },
+  );
+  const mCopy = pass(`uniform sampler2D src;void main(){o0=vec4(texture(src,(uv-.5)/float(${OVER})+.5).rgb,1.);}`, {
+    src: t,
+  });
+  return { gmat, mResolve, mTensor, mBlur, mFlow, mUpdate, mUnder, mBrush, mKuw, mPost, mFinish, mCopy };
+}
+
+function makeStrokes(): [THREE.Scene, THREE.RawShaderMaterial, THREE.Scene, THREE.RawShaderMaterial] {
+  const mk = (
+    geo: THREE.BufferGeometry,
+    vs: string,
+    fs: string,
+    u: Values,
+    blending: THREE.ShaderMaterialParameters,
+    points: boolean,
+  ): [THREE.Scene, THREE.RawShaderMaterial] => {
+    const m = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: vs,
+      fragmentShader: fs,
+      uniforms: uniformsOf(u),
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      transparent: true,
+      ...blending,
+    });
+    const o = points ? new THREE.Points(geo, m) : new THREE.Mesh(geo, m);
+    o.frustumCulled = false;
+    const s = new THREE.Scene();
+    s.add(o);
+    return [s, m];
+  };
+  const surf = {
+    gPos: null,
+    gNor: null,
+    gDis: null,
+    VP: new THREE.Matrix4(),
+    IVP: new THREE.Matrix4(),
+    cam: new V3(),
+    skyR: 1,
+    pxW: 1,
+    res: new V2(),
+  };
+  const pts = new THREE.BufferGeometry().setAttribute(
+    'position',
+    new THREE.BufferAttribute(new Float32Array(N * N * 3), 3),
+  );
+  const [sCount, mCount] = mk(
+    pts,
+    HEAD +
+      SURF +
+      CELL +
+      LAYER +
+      `in vec3 position;uniform sampler2D s0;
+void main(){ivec2 ij=ivec2(gl_VertexID%${N},gl_VertexID/${N});vec4 a=texelFetch(s0,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);gl_PointSize=1.;
+ if(a.w<=0.||q.z<=0.||any(lessThan(q.xy,vec2(0.)))||any(greaterThanEqual(q.xy,vec2(1.)))){gl_Position=vec4(9.,9.,9.,1.);return;}
+ gl_Position=vec4((vec2(cellTexel(q.xy,L))+.5)/vec2(1024.,512.)*2.-1.,0.,1.);}`,
+    `precision highp float;out vec4 o;void main(){o=vec4(1.);}`,
+    {
+      ...surf,
+      res: new V2(),
+      VP: new THREE.Matrix4(),
+      IVP: new THREE.Matrix4(),
+      cam: new V3(),
+      s0: null,
+      spacing: new V3(),
+      coverage: 1,
+    },
+    {
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+      blendEquation: THREE.AddEquation,
+    },
+    true,
+  );
+
+  const seg = 8,
+    pos: number[] = [],
+    idx: number[] = [];
+  for (let i = 0; i <= seg; i++) for (const y of [-1, 1]) pos.push((i / seg) * 2 - 1, y, 0);
+  for (let i = 0; i < seg; i++) {
+    const a = i * 2;
+    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setIndex(idx);
+  g.instanceCount = N * N;
+  const [sStroke, mStroke] = mk(
+    g,
+    HEAD +
+      SURF +
+      LAYER +
+      `in vec3 position;uniform sampler2D s0,s1,s2,flow;uniform float widthPx,lengthPx,curl,vary;
+out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHalf;flat out vec2 vPx;
+vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
+void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
+ vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);if(q.z<=0.)return;
+ float k=L==0?1.:L==1?.5:.25;vec4 r=h42(vec2(b.w*913.,c.z*719.));
+ float W=widthPx*k*(.75+.5*r.x)*.5,Ln=lengthPx*k*(.7+.6*r.y)*.5;Ln=max(Ln,W*1.1);
+ vec2 p=q.xy*res,t=dirOf(c.xy);float an=(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
+ if(c.w<.5)t=-t;float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
+ for(int i=0;i<4;i++){float s=min(h,left);if(s<=0.)break;p+=d*s;left-=s;vec2 e=dirOf(textureLod(flow,p/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*curl*smoothstep(-.1,.5,dot(e,d))));}
+ vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*position.y;
+ S s=surf(clamp(q.xy,0.,1.));
+ vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vP=a.xyz;vN=s.N;vId=s.id;vLife=a.w;vR=r;vHalf=Ln*pxW*q.z;
+ vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.z*511.,b.w*377.))-.5;
+ col+=vary*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
+ gl_Position=vec4(p/res*2.-1.,0.,1.);}`,
+    HEAD +
+      SURF +
+      `in vec2 vT;flat in vec3 vC,vP,vN;flat in vec4 vR;flat in float vId,vLife,vHalf;flat in vec2 vPx;uniform sampler2D brush;uniform float loose,vary;
+layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
+void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,vR.z>.5?vT.y:1.-vT.y);vec4 b=texture(brush,bt);float a=smoothstep(.15,.6,b.a);
+ float grown=clamp(abs(vLife),0.,1.);if(vLife>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
+ if(vLife<0.)a*=smoothstep(0.,.25,grown*1.25-b.r);                                                              // lifts off bristle by bristle
+ if(a<.01)discard;
+ vec2 to=vPx-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(loose*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
+ S s=surf(at);if((s.id<.5)!=(vId<.5))discard;
+ if(vId>.5){float off=abs(dot(s.P-vP,vN)),tol=vHalf*(abs(s.id-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
+ vec3 c=vC*(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*a,0.,0.,a);}`,
+    {
+      ...surf,
+      res: new V2(),
+      VP: new THREE.Matrix4(),
+      IVP: new THREE.Matrix4(),
+      cam: new V3(),
+      s0: null,
+      s1: null,
+      s2: null,
+      flow: null,
+      brush: null,
+      widthPx: 1,
+      lengthPx: 1,
+      curl: 1,
+      vary: 1,
+      loose: 4,
+    },
+    {
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendEquation: THREE.AddEquation,
+    },
+    false,
+  );
+  return [sCount, mCount, sStroke, mStroke];
+}
+
+export class Painter {
+  /** Live settings. After changing `dry` or `square`, set `brushDirty`. */
+  readonly p: PaintSettings;
+  /** Rough size of the scene in world units; sets the scale of the Swirl flow. */
+  scale = 1;
+  brushDirty = true;
+  w = 0;
+  h = 0;
+  frame = 0;
+  private sinceReset = 0;
+  private wipe = true;
+  private nextId = 1;
+  private readonly r: THREE.WebGLRenderer;
+  private readonly cam1 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private readonly quad: THREE.Mesh;
+  private readonly qs = new THREE.Scene();
+  private readonly prev = new WeakMap<THREE.Object3D, Previous>();
+  private readonly ids = new WeakMap<THREE.Object3D, number>();
+  private readonly bones = new WeakMap<THREE.Skeleton, THREE.DataTexture>();
+  private readonly f = (type: THREE.TextureDataType, o: THREE.RenderTargetOptions = {}): THREE.RenderTargetOptions => ({
+    type,
+    format: THREE.RGBAFormat,
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    depthBuffer: false,
+    ...o,
+  });
+  private state: [Target, Target];
+  private readonly count: Target;
+  private readonly brush: Target;
+  private rts: Target[] = [];
+  private sceneRT!: Target;
+  private gRT!: Target;
+  private ldr!: Target;
+  private tenA!: Target;
+  private tenB!: Target;
+  private ten!: Target;
+  private flow!: Target;
+  private paint!: Target;
+  private kuw!: Target;
+  private postRT!: Target;
+  private readonly m: ReturnType<typeof makeMaterials>;
+  private readonly sCount: THREE.Scene;
+  private readonly mCount: THREE.RawShaderMaterial;
+  private readonly sStroke: THREE.Scene;
+  private readonly mStroke: THREE.RawShaderMaterial;
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.r = renderer;
+    if (!renderer.extensions.has('EXT_color_buffer_float'))
+      throw new Error('This device cannot render to float textures, which the brushstrokes need.');
+    renderer.extensions.has('EXT_float_blend');
+    this.p = { ...STYLES.Dabs, coverage: 1, repaint: 0, warm: 0.5, canvas: 0.5 };
+    this.quad = new THREE.Mesh(
+      new THREE.BufferGeometry().setAttribute(
+        'position',
+        new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3),
+      ),
+    );
+    this.quad.frustumCulled = false;
+    this.qs.add(this.quad);
+    const f = this.f,
+      pool = () => new THREE.WebGLRenderTarget(N, N, f(THREE.FloatType, { count: 3 }));
+    this.state = [pool(), pool()];
+    this.count = new THREE.WebGLRenderTarget(1024, 512, f(THREE.HalfFloatType));
+    this.brush = new THREE.WebGLRenderTarget(
+      1024,
+      256,
+      f(THREE.UnsignedByteType, {
+        minFilter: THREE.LinearMipmapLinearFilter,
+        magFilter: THREE.LinearFilter,
+        generateMipmaps: true,
+        anisotropy: 4,
+      }),
+    );
+    this.m = makeMaterials();
+    [this.sCount, this.mCount, this.sStroke, this.mStroke] = makeStrokes();
+    this.setSize(1280, 720);
+  }
+
+  /** Size of the visible picture, in pixels. */
+  setSize(w: number, h: number): void {
+    w = Math.max(16, Math.round(w * OVER));
+    h = Math.max(16, Math.round(h * OVER));
+    if (this.w === w && this.h === h) return;
+    this.w = w;
+    this.h = h;
+    for (const t of this.rts) t.dispose();
+    const f = this.f,
+      H = THREE.HalfFloatType,
+      lin = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+    const mip = { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true };
+    const rt = (W: number, HH: number, o: THREE.RenderTargetOptions) => new THREE.WebGLRenderTarget(W, HH, o),
+      hw = w >> 1,
+      hh = h >> 1;
+    this.sceneRT = rt(w, h, f(H, { ...lin, depthBuffer: true, samples: 4 }));
+    this.gRT = rt(w, h, f(THREE.FloatType, { count: 3, depthBuffer: true }));
+    this.ldr = rt(w, h, f(THREE.UnsignedByteType, mip));
+    this.tenA = rt(hw, hh, f(H, lin));
+    this.tenB = rt(hw, hh, f(H, lin));
+    this.ten = rt(hw, hh, f(H, mip));
+    this.flow = rt(hw, hh, f(H, lin));
+    this.paint = rt(w, h, f(H, { ...lin, count: 2 }));
+    this.kuw = rt(w, h, f(H, lin));
+    this.postRT = rt(w, h, f(H, { ...lin, count: 2 }));
+    this.rts = [
+      this.sceneRT,
+      this.gRT,
+      this.ldr,
+      this.tenA,
+      this.tenB,
+      this.ten,
+      this.flow,
+      this.paint,
+      this.kuw,
+      this.postRT,
+    ];
+  }
+
+  /** Wipe the canvas and paint it again from blank. */
+  repaint(): void {
+    this.sinceReset = 0;
+    this.wipe = true;
+  }
+
+  private run(mat: THREE.RawShaderMaterial, rt: Target | null, set: Values = {}): void {
+    this.set(mat, set);
+    this.quad.material = mat;
+    this.r.setRenderTarget(rt);
+    this.r.render(this.qs, this.cam1);
+  }
+  private set(mat: THREE.RawShaderMaterial, set: Values): void {
+    for (const k in set) if (mat.uniforms[k]) mat.uniforms[k].value = set[k];
+  }
+
+  /** Position, normal and motion of every visible surface. */
+  private surfaces(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    const r = this.r,
+      gmat = this.m.gmat,
+      u = gmat.uniforms,
+      touched: [THREE.Mesh, Previous, THREE.Mesh['onBeforeRender'] | null][] = [],
+      hidden: THREE.Object3D[] = [];
+    scene.traverse((o) => {
+      if (o instanceof THREE.Line || o instanceof THREE.Points || o instanceof THREE.Sprite) {
+        if (o.visible) {
+          hidden.push(o);
+          o.visible = false;
+        }
+        return;
+      }
+      if (!(o instanceof THREE.Mesh)) return;
+      const id = this.ids.get(o) ?? this.nextId++;
+      this.ids.set(o, id);
+      const prev: Previous = this.prev.get(o) ?? {
+        m: o.matrixWorld.clone(),
+        s: o instanceof THREE.SkinnedMesh ? o.matrixWorld.clone().multiply(o.bindMatrixInverse) : null,
+      };
+      this.prev.set(o, prev);
+      touched.push([o, prev, Object.prototype.hasOwnProperty.call(o, 'onBeforeRender') ? o.onBeforeRender : null]);
+      const mat = (Array.isArray(o.material) ? o.material[0] : o.material) as THREE.Material & {
+        map?: THREE.Texture | null;
+      };
+      const cut = mat.map && mat.alphaTest > 0 ? mat.alphaTest : 0;
+      let pb: THREE.DataTexture | undefined;
+      if (o instanceof THREE.SkinnedMesh) {
+        const sk = o.skeleton,
+          live = sk.boneTexture ?? sk.computeBoneTexture().boneTexture!;
+        pb = this.bones.get(sk);
+        if (!pb || pb.image.data!.length !== sk.boneMatrices.length) {
+          const { width, height } = live.image;
+          pb = new THREE.DataTexture(sk.boneMatrices.slice(), width, height, THREE.RGBAFormat, THREE.FloatType);
+          pb.needsUpdate = true;
+          this.bones.set(sk, pb);
+        }
+      }
+      o.onBeforeRender = () => {
+        u.uPrev.value.copy(prev.m);
+        if (prev.s) u.uPrevSkin.value.copy(prev.s);
+        u.uPrevBones.value = pb ?? null;
+        u.uId.value = id;
+        u.uSide.value = mat.side;
+        u.uMap.value = mat.map || null;
+        u.uAlpha.value = cut;
+        gmat.uniformsNeedUpdate = true;
+      };
+    });
+    const bg = scene.background,
+      sh = r.shadowMap.autoUpdate,
+      cc = r.getClearColor(new THREE.Color()),
+      ca = r.getClearAlpha();
+    scene.background = null;
+    scene.overrideMaterial = gmat;
+    r.shadowMap.autoUpdate = false;
+    r.setRenderTarget(this.gRT);
+    r.setClearColor(0, 0);
+    r.clear();
+    r.render(scene, camera);
+    scene.background = bg;
+    scene.overrideMaterial = null;
+    r.shadowMap.autoUpdate = sh;
+    r.setClearColor(cc, ca);
+    const done = new Set<THREE.Skeleton>();
+    for (const [o, p, f] of touched) {
+      if (f) o.onBeforeRender = f;
+      else delete (o as Partial<THREE.Mesh>).onBeforeRender;
+      p.m.copy(o.matrixWorld);
+      if (o instanceof THREE.SkinnedMesh && p.s) {
+        p.s.multiplyMatrices(o.matrixWorld, o.bindMatrixInverse);
+        if (!done.has(o.skeleton)) {
+          done.add(o.skeleton);
+          const b = this.bones.get(o.skeleton)!;
+          (b.image.data as Float32Array).set(o.skeleton.boneMatrices);
+          b.needsUpdate = true;
+        }
+      }
+    }
+    for (const o of hidden) o.visible = true;
+  }
+
+  /** Draw one frame. Call this instead of `renderer.render()`. `split` (0 to 1) places the divider in 'compare'. */
+  render(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    dt: number,
+    view: View = 'strokes',
+    split = 0.5,
+    target: Target | null = null,
+    exposure = 1,
+  ): void {
+    const r = this.r,
+      p = this.p,
+      unit = this.h / OVER / 800;
+    dt = Math.min(dt, 0.1);
+    const auto = r.autoClear,
+      tm = r.toneMapping;
+    r.autoClear = false;
+    r.toneMapping = THREE.NoToneMapping;
+    this.frame++;
+    this.sinceReset += dt;
+    const P = camera.projectionMatrix,
+      P0 = P.clone();
+    P.elements[0] /= OVER;
+    P.elements[5] /= OVER;
+    camera.projectionMatrixInverse.copy(P).invert();
+    const restore = () => {
+      P.copy(P0);
+      camera.projectionMatrixInverse.copy(P).invert();
+      r.autoClear = auto;
+      r.toneMapping = tm;
+    };
+    r.setRenderTarget(this.sceneRT);
+    r.clear();
+    r.render(scene, camera);
+    this.run(this.m.mResolve, this.ldr, { src: this.sceneRT.texture, exposure });
+    if (view === 'scene') {
+      this.run(this.m.mCopy, target, { src: this.ldr.texture });
+      restore();
+      return;
+    }
+
+    this.surfaces(scene, camera);
+    const VP = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      [gPos, gNor, gDis] = this.gRT.textures;
+    const surf = {
+      gPos,
+      gNor,
+      gDis,
+      VP,
+      IVP: VP.clone().invert(),
+      cam: new V3().setFromMatrixPosition(camera.matrixWorld),
+      skyR: camera.far * 0.9,
+      pxW: 2 / (camera.projectionMatrix.elements[5] * this.h),
+      res: new V2(this.w, this.h),
+    };
+    const hw = this.ten.width,
+      hh = this.ten.height;
+    this.run(this.m.mTensor, this.tenA, { ...surf, ldr: this.ldr.texture });
+    this.run(this.m.mBlur, this.tenB, { src: this.tenA.texture, dir: new V2(unit / hw, 0) });
+    this.run(this.m.mBlur, this.ten, { src: this.tenB.texture, dir: new V2(0, unit / hh) });
+    this.run(this.m.mFlow, this.flow, { ...surf, ten: this.ten.texture, swirl: p.swirl, worldScale: this.scale });
+    const flow = this.flow.texture,
+      ldr = this.ldr.texture;
+
+    if (view !== 'post') this.strokes(surf, flow, ldr, dt, unit);
+    if (view !== 'strokes') {
+      this.run(this.m.mKuw, this.kuw, {
+        ldr,
+        flow,
+        res: surf.res,
+        radius: Math.min(14, Math.max(2.5, 6.5 * p.size * unit)),
+      });
+      this.run(this.m.mPost, this.postRT, {
+        src: this.kuw.texture,
+        flow,
+        res: surf.res,
+        len: 26 * p.size * p.length * unit,
+        vary: p.vary,
+        grain: Math.max(1.2, 2.4 * p.size * unit),
+      });
+    }
+    const fin = (rt: Target) =>
+      this.run(this.m.mFinish, target, {
+        col: rt.textures[0],
+        hgt: rt.textures[1],
+        res: surf.res,
+        relief: p.relief,
+        sat: p.sat,
+        warm: p.warm,
+        canvas: p.canvas,
+        unit,
+      });
+    if (view === 'compare') {
+      fin(this.postRT);
+      const s = r.getSize(new V2()),
+        x = Math.round(s.x * split);
+      r.setScissorTest(true);
+      r.setScissor(x, 0, s.x - x, s.y);
+      fin(this.paint);
+      r.setScissorTest(false);
+    } else fin(view === 'post' ? this.postRT : this.paint);
+    restore();
+  }
+
+  private strokes(surf: Values, flow: THREE.Texture, ldr: THREE.Texture, dt: number, unit: number): void {
+    const r = this.r,
+      p = this.p,
+      s = Math.max(0.6, p.size);
+    if (this.brushDirty) {
+      this.run(this.m.mBrush, this.brush, { dry: p.dry, square: p.square });
+      this.brushDirty = false;
+    }
+    const widthPx = 36 * s * unit,
+      lengthPx = 92 * s * p.length * unit,
+      spacing = new V3(19, 10.5, 6).multiplyScalar(s * unit),
+      coverage = p.coverage;
+    const [cur, nxt] = this.state;
+    this.set(this.mCount, { ...surf, s0: cur.textures[0], spacing, coverage });
+    const cc = r.getClearColor(new THREE.Color()),
+      ca = r.getClearAlpha();
+    r.setClearColor(0, 0);
+    r.setRenderTarget(this.count);
+    r.clear();
+    r.render(this.sCount, this.cam1);
+    r.setClearColor(cc, ca);
+    const wipe = this.wipe;
+    this.wipe = false;
+    this.run(this.m.mUpdate, nxt, {
+      ...surf,
+      spacing,
+      coverage,
+      s0: cur.textures[0],
+      s1: cur.textures[1],
+      s2: cur.textures[2],
+      ldr,
+      flow,
+      cnt: this.count.texture,
+      dt,
+      frame: this.frame,
+      since: this.sinceReset,
+      repaint: p.repaint,
+      widthPx,
+      wipe,
+    });
+    this.state = [nxt, cur];
+    this.run(this.m.mUnder, this.paint, {
+      ldr,
+      ground: new THREE.Color().setHex(p.ground, THREE.LinearSRGBColorSpace),
+    });
+    this.set(this.mStroke, {
+      ...surf,
+      s0: nxt.textures[0],
+      s1: nxt.textures[1],
+      s2: nxt.textures[2],
+      flow,
+      brush: this.brush.texture,
+      widthPx,
+      lengthPx,
+      curl: p.curl,
+      vary: p.vary,
+      loose: p.loose * unit,
+    });
+    r.render(this.sStroke, this.cam1);
+  }
+}

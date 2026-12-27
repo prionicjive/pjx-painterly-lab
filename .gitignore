@@ -1,0 +1,11 @@
+node_modules/
+dist
+*.log
+*.local
+.vercel
+.env*
+.DS_Store
+.vscode/*
+.idea
+.claude/*
+!.claude/settings.json

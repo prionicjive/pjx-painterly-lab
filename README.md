@@ -1,0 +1,36 @@
+# pjx-painterly
+
+Any three.js scene, painted live with brushstrokes that stick to its surfaces.
+
+```
+npm install
+npm run dev      # local server with hot reload
+npm run build    # type-check, then build to dist/
+npm run check    # what to run before pushing
+```
+
+## Layout
+
+- `src/painter.ts`: the renderer. It reads only colour, world position, normal and surface motion, so scenes need no setup.
+- `src/scenes.ts`: ordinary test scenes with no paint-specific code.
+- `src/main.ts`, `src/style.css`, `index.html`: the lab page and its controls.
+
+## Using the painter in another project
+
+```ts
+import { Painter, STYLES } from './painter';
+
+const painter = new Painter(renderer); // a THREE.WebGLRenderer
+painter.setSize(width, height);
+Object.assign(painter.p, STYLES.Swirl);
+
+// each frame, instead of renderer.render(scene, camera)
+painter.render(scene, camera, deltaSeconds, 'strokes');
+```
+
+## Known limits
+
+- Motion from morph targets and custom vertex shaders is not tracked, so strokes there are replaced instead of carried.
+- Transparent surfaces are treated as solid.
+- Draco-compressed GLBs do not open.
+- It needs `WebGLRenderer`, not `WebGPURenderer`.
