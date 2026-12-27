@@ -13,6 +13,8 @@ npm run check    # what to run before pushing
 
 - `src/painter.ts`: the renderer. It reads only colour, world position, normal and surface motion, so scenes need no setup.
 - `src/scenes.ts`: ordinary test scenes with no paint-specific code.
+- `src/gpu-timer.ts`, `src/speed-test.ts`: GPU time for each part of a frame.
+- `tools/capture.mjs`: pictures and measurements for before-and-after comparisons.
 - `src/main.ts`, `src/style.css`, `index.html`: the lab page and its controls.
 - `docs/`: [how the renderer works](docs/architecture.md), [technique notes](docs/technique-notes.md) and the [roadmap](docs/roadmap.md).
 

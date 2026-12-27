@@ -55,7 +55,12 @@
             ><button id="again" style="grid-column: 1/-1">Paint it again from blank</button>
           </div>
         </fieldset>
-        <p id="fps"></p>
+        <fieldset>
+          <legend>Speed</legend>
+          <div class="pick"><button id="measure" style="grid-column: 1/-1">Time each pass on this GPU</button></div>
+          <pre id="timings" role="status" tabindex="0" aria-label="Timing results"></pre>
+          <p id="fps"></p>
+        </fieldset>
       </aside>
     </main>
     <script type="module" src="/src/main.ts"></script>

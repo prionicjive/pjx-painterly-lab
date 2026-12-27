@@ -5,6 +5,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { Painter, STYLES, type StyleName, type View } from './painter';
 import { dancers, tabletop, valley, type LabScene } from './scenes';
+import { GpuTimer } from './gpu-timer';
+import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
 
 type SceneName = 'tabletop' | 'valley' | 'dancers';
@@ -330,6 +332,57 @@ function start(): void {
     ctl.update();
     painter.render(cur.scene, camera, dt, st.view, st.split);
   }
+  const gpu = GpuTimer.create(renderer.getContext() as WebGL2RenderingContext);
+  async function measure() {
+    if (!gpu) {
+      say('This browser cannot time the GPU. Desktop Chrome or Edge can.');
+      return;
+    }
+    const kept = { ...st },
+      keptScene = cur,
+      settings = { ...painter.p },
+      button = $<HTMLButtonElement>('measure'),
+      out = $('timings');
+    const one = (scene: SceneName, style: StyleName, size?: number): SpeedCase => ({
+      name: `${NAMES[scene]}, ${style}, size ${size ?? STYLES[style].size}`,
+      setup() {
+        applyStyle(style);
+        if (size) painter.p.size = size;
+        pickScene(scene);
+      },
+    });
+    button.disabled = manual = true;
+    st.view = 'strokes';
+    st.play = st.drift = true;
+    try {
+      const table = await speedTest(
+        [
+          one('tabletop', 'Dabs'),
+          one('valley', 'Dabs'),
+          one('dancers', 'Dabs'),
+          one('dancers', 'Swirl'),
+          one('dancers', 'Dabs', 0.6),
+        ],
+        gpu,
+        (dt, timed) => {
+          painter.timer = timed ? gpu : null;
+          tick(dt);
+        },
+        (text) => (out.textContent = text),
+      );
+      out.textContent = `${renderer.domElement.width} × ${renderer.domElement.height}\n${table}`;
+    } catch (e) {
+      out.textContent = (e as Error).message;
+    }
+    painter.timer = null;
+    show(keptScene);
+    Object.assign(st, kept);
+    Object.assign(painter.p, settings);
+    painter.brushDirty = true;
+    button.disabled = manual = false;
+    sync();
+  }
+  $('measure').onclick = () => void measure();
   let last = 0,
     n = 0,
     acc = 0,
