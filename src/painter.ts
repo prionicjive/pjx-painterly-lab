@@ -42,6 +42,10 @@ export interface BrushStyle {
 }
 export interface PaintSettings extends BrushStyle {
   coverage: number;
+  /** Share of strokes made with other brushes than the round one: flat, dragged dry, or smeared thick. */
+  marks: number;
+  /** How much stroke size varies within each layer. 0 = within a quarter, 1 = about a third to twice. */
+  sizes: number;
   /** Share of strokes redone each second even when nothing moves. */
   repaint: number;
   warm: number;
@@ -280,12 +284,15 @@ void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(t
     SURF +
       CELL +
       LAYER +
-      `uniform sampler2D s0,s1,s2,ldr,flow,cnt;uniform float dt,frame,since,repaint,widthPx;uniform bool wipe;uniform vec3 right,up;
+      `uniform sampler2D s0,s1,s2,ldr,flow,cnt;uniform float dt,frame,since,repaint,widthPx,marks;uniform bool wipe;uniform vec3 right,up;
 // The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
 vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;float t=.5*atan(d.y,d.x);vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
 float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);return 4.*coverage*k;}
 vec3 pick(vec2 uv,int L){return textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;}
+// Which brush a new stroke is made with: 0 round, 1 flat, 2 dragged dry, 3 smeared thick. Lights get thick paint, darks thin.
+float markOf(vec3 c,int L,float x){float light=smoothstep(.35,.8,luma(c));vec3 k=vec3(.25,.35-.2*light,.15+.35*light)*marks*(L==3?0.:L==2?.5:1.);
+ return x<k.x?1.:x<k.x+k.y?2.:x<k.x+k.y+k.z?3.:0.;}
 void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
  vec4 a=texelFetch(s0,ij,0),b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);float life=wipe?0.:a.w;
  vec4 rnd=rnd4(ij,frame,0);
@@ -314,13 +321,14 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.;
    for(int i=0;i<4;i++){vec2 u=rnd4(ij,frame,i+1).xy;float T=want(u,L),n=texelFetch(cnt,cellTexel(u,L),0).r;
   float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
-   if(need>.12){S s=surf(best);a=vec4(s.P,.01);b=vec4(pick(best,L),rnd.x);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),rnd.w);}}
+   if(need>.12){S s=surf(best);a=vec4(s.P,.01);b=vec4(pick(best,L),rnd.x);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),(markOf(b.rgb,L,rnd4(ij,frame,9).x)+rnd.w*.99)*.25);}}
  }
  o0=a;o1=b;o2=c;}`,
     {
       ...surf(),
       spacing: new THREE.Vector4(),
       coverage: 1,
+      marks: 0,
       s0: t,
       s1: t,
       s2: t,
@@ -360,13 +368,20 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);if(L>0)ij.y+=was
   );
 
   const mBrush = pass(
-    `uniform float dry,square;void main(){float k=floor(uv.x*4.),u=fract(uv.x*4.),v=uv.y*2.-1.,sd=k*17.3+3.;
- float br=vn(vec2(v*22.+sd,u*2.2+sd))*.65+vn(vec2(v*52.+sd,u*3.+sd))*.35;
- float u0=.05+.09*vn(vec2(v*9.+sd,1.)),u1=.96-(.08+.28*dry)*vn(vec2(v*13.,sd));
+    `uniform float dry,square;
+// Four shapes of each brush across; round, flat, dragged and smeared brushes up.
+void main(){float k=floor(uv.x*4.),u=fract(uv.x*4.),row=floor(uv.y*4.),v=fract(uv.y*4.)*2.-1.,sd=k*17.3+3.+row*71.;
+ bool flat_=row==1.,drag=row==2.,smear=row==3.;
+ float dr=flat_?dry*.6:drag?max(dry,.62):smear?dry*.2:dry,sq=flat_?max(square,10.):drag?max(square,6.):smear?max(square,7.):square;
+ float fr=drag?.6:smear?.35:1.;
+ float br=vn(vec2(v*22.*fr+sd,u*(drag?1.2:2.2)+sd))*.65+vn(vec2(v*52.*fr+sd,u*(drag?1.6:3.)+sd))*.35;
+ if(smear)br=.55+(br-.5)*.5;
+ float u0=.05+(flat_?.03:drag?.16:.09)*vn(vec2(v*(drag?6.:9.)+sd,1.)),u1=.96-(flat_?.05:drag?.5:smear?.2:.08+.28*dr)*vn(vec2(v*(drag?7.:smear?3.:13.),sd));
  float a=smoothstep(u0-.03,u0+.03,u)*(1.-smoothstep(u1-.05,u1+.02,u));
- float r=pow(max(0.,1.-pow(abs(u*2.-1.),square)),1./square)*.9;a*=1.-smoothstep(r-.12,r+.02,abs(v)+.10*(br-.5));
- a*=mix(1.,smoothstep(-.12,.10,br-.72*dry*(.35+.65*u)+.05),step(.01,dry));
- float ridge=smoothstep(.45,.95,abs(v)/max(r,.01))*.45+smoothstep(.6,.95,u)*.25;
+ float r=pow(max(0.,1.-pow(abs(u*2.-1.),sq)),1./sq)*.9;if(smear)r*=.78+.22*vn(vec2(u*3.+sd,sign(v)*4.+sd));
+ a*=1.-smoothstep(r-.12,r+.02,abs(v)+.10*(br-.5));
+ a*=mix(1.,smoothstep(-.12,.10,br-.72*dr*(.35+.65*u)+.05),step(.01,dr));
+ float ridge=smoothstep(.45,.95,abs(v)/max(r,.01))*(smear?.6:.45)+smoothstep(.6,.95,u)*(smear?.45:.25);
  o0=vec4(br,clamp(.25+.55*br+ridge,0.,1.),0.,a);}`,
     { dry: 0, square: 3 },
   );
@@ -505,20 +520,24 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
     HEAD +
       SURF +
       LAYER +
-      `in vec3 position;uniform sampler2D s0,s1,s2,flow;uniform float widthPx,lengthPx,curl,vary,loose;
+      `in vec3 position;uniform sampler2D s0,s1,s2,flow;uniform float widthPx,lengthPx,curl,vary,loose,sizes;
 out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
 void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?rows.y:0));vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
  vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);if(q.z<=0.)return;
  vec4 T=VP*vec4(c.xyz,0.);vec2 t=(T.xy-(q.xy*2.-1.)*T.w)*res;t=dot(t,t)>1e-12?normalize(t):vec2(1.,0.);   // its direction, as seen from here
- float k=SIZES[L];vec4 r=h42(vec2(b.w*913.,c.w*719.));
- float W=widthPx*k*(.75+.5*r.x)*.5,Ln=lengthPx*k*(.7+.6*r.y)*.5;Ln=max(Ln,W*1.1);
+ float k=SIZES[L];float mk=floor(c.w*4.);c.w=fract(c.w*4.);vec4 r=h42(vec2(b.w*913.,c.w*719.));
+ float W=widthPx*k*(.75+.5*r.x)*.5,Ln=lengthPx*k*(.7+.6*r.y)*.5;
+ float reach=max(Ln,W*1.1);   // how far off its surface it may paint: not further for a big stroke, or it spills onto what lies close by
+ W*=mk==1.?1.25:mk==2.?.8:mk==3.?1.3:1.;Ln*=mk==1.?.75:mk==2.?1.35:mk==3.?.8:1.;   // about the same area each
+ if(L<3){float g=exp2((h11(b.w*577.+c.w*91.)*2.-1.)*1.2*sizes)/sqrt(1.+.53*sizes*sizes);W*=g;Ln*=g;}   // about the same paint in total
+ Ln=max(Ln,W*1.1);
  vec2 p=q.xy*res;float an=(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
  float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
  for(int i=0;i<4;i++){float s=min(h,left);if(s<=0.)break;p+=d*s;left-=s;vec2 e=dirOf(textureLod(flow,p/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*curl*smoothstep(-.1,.5,dot(e,d))));}
  vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*position.y;
  S s=surf(clamp(q.xy,0.,1.));
- vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vP=a.xyz;vN=s.N;vId=s.id;vLife=a.w;vR=r;vHalf=Ln*pxW*q.z;
+ vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vP=a.xyz;vN=s.N;vId=s.id;vLife=a.w;vR=vec4(mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,mk,r.zw);vHalf=min(Ln,reach)*pxW*q.z;
  float neat=L==3?.5:1.;vLoose=loose*neat;   // the finest brush keeps to its shape and colour
  vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
@@ -527,14 +546,14 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?
       SURF +
       `in vec2 vT;flat in vec3 vC,vP,vN;flat in vec4 vR;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush;uniform float vary;
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
-void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,vR.z>.5?vT.y:1.-vT.y);vec4 b=texture(brush,bt);float a=smoothstep(.15,.6,b.a);
+void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,(vR.y+clamp(vR.z>.5?vT.y:1.-vT.y,.01,.99))*.25);vec4 b=texture(brush,bt);float a=smoothstep(.15,.6,b.a);
  float grown=clamp(abs(vLife),0.,1.);if(vLife>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
  if(vLife<0.)a*=smoothstep(0.,.25,grown*1.25-b.r);                                                              // lifts off bristle by bristle
  if(a<.01)discard;
  vec2 to=vPx-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(vLoose*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
  S s=surf(at);if((s.id<.5)!=(vId<.5))discard;
  if(vId>.5){float off=abs(dot(s.P-vP,vN)),tol=vHalf*(abs(s.id-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
- vec3 c=vC*(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*a,0.,0.,a);}`,
+ vec3 c=vC*(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*vR.x*a,0.,0.,a);}`,
     {
       ...surf,
       res: new V2(),
@@ -551,6 +570,7 @@ void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,vR.z>.5?vT.y
       lengthPx: 1,
       curl: 1,
       vary: 1,
+      sizes: 0,
       loose: 4,
     },
     {
@@ -628,7 +648,7 @@ export class Painter {
     if (!renderer.extensions.has('EXT_color_buffer_float'))
       throw new Error('This device cannot render to float textures, which the brushstrokes need.');
     renderer.extensions.has('EXT_float_blend');
-    this.p = { ...STYLES.Dabs, coverage: 1, repaint: 0, warm: 0.5, canvas: 0.5 };
+    this.p = { ...STYLES.Dabs, coverage: 1, marks: 0, sizes: 0, repaint: 0, warm: 0.5, canvas: 0.5 };
     this.quad = new THREE.Mesh(
       new THREE.BufferGeometry().setAttribute(
         'position',
@@ -641,7 +661,7 @@ export class Painter {
     this.count = new THREE.WebGLRenderTarget(2048, 512, f(THREE.HalfFloatType));
     this.brush = new THREE.WebGLRenderTarget(
       1024,
-      256,
+      1024,
       f(THREE.UnsignedByteType, {
         minFilter: THREE.LinearMipmapLinearFilter,
         magFilter: THREE.LinearFilter,
@@ -1005,6 +1025,7 @@ export class Painter {
       frame: this.frame,
       since: this.sinceReset,
       repaint: p.repaint,
+      marks: p.marks,
       widthPx,
       right,
       up,
@@ -1028,6 +1049,7 @@ export class Painter {
       lengthPx,
       curl: p.curl,
       vary: p.vary,
+      sizes: p.sizes,
       loose: p.loose * unit,
     });
     r.render(this.sStroke, this.cam1);

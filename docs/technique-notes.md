@@ -124,6 +124,22 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Breaks: wires turn into dashes, small lettering is lost, and stems behind glass break up, because glass is painted as a solid surface with the picture on it.
 - Breaks in motion: the walking knight's legs and sword get ragged, and a rim of bare toned canvas shows where something has just moved away from the background.
 
+## More varied strokes (experiment, off by default)
+
+27 December 2026, Dabs, 480 x 270, same tool and settings as above. Today every brush uses four near-identical round-ended shapes, and strokes in one layer differ in width by at most a quarter either way. The experiment has two settings, `marks` and `sizes`, both 0 by default. `marks` adds flat, dry-dragged and thick smeared shapes, with thick paint favoured in the lights and dragged paint in the darks. `sizes` widens the spread to about a third to twice the usual size. Both skip the finest brush. Below, "after" has both at 1.
+
+| Scene | Bare canvas, before / after | Layers, before / after | Slide, before / after | Usual slip, before / after |
+|---|---|---|---|---|
+| Tabletop | 0.2 / 0.1% | 18.2 / 17.1 | 0.00 / 0.00 | not measured |
+| Valley | 0.2 / 0.1% | 19.1 / 17.7 | 0.00 / 0.00 | 2.5 / 2.5° |
+| Ballroom | 0.4 / 0.3% | 18.0 / 16.9 | 0.01 / 0.01 | 1.8 / 1.8° |
+
+- The gain is clearest on broad plain surfaces, which look less like an even weave. On small shapes there is little difference.
+- At full strength, features on the scanned face get chunkier, the checked floor gets messier, and some flat strokes read as stamped squares.
+- A stroke keeps its shape and size for life, so nothing pops from one to another.
+- Bigger strokes must not reach further off their surface than ordinary ones. When they did, pale flecks of the cloth landed on the table.
+- The stroke count is the same. Frame time on a real GPU has not been measured.
+
 ## Ideas, not yet tried
 
 - Broader strokes with distance, so the background gives way to the subject.
