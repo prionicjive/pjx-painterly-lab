@@ -55,45 +55,53 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Frame time
 
-27 December 2026, from the lab page's speed test. The laptop is a 15-inch MacBook Air (M5) at 1718 x 1222. The desktop has an RTX 4080 and ran at 1914 x 1097, the same number of pixels. "After" is with brush size by detail, above. The desktop has not been timed since, so both its tables are from before.
+27 December 2026, from the lab page's speed test. The laptop is a 15-inch MacBook Air (M5) at 1718 x 1222. The desktop has an RTX 4080 and ran at 1914 x 1097, the same number of pixels. "After" is with brush size by detail, above. The split by pass is from the "after" run.
 
-| Whole frame, ms (frames a second) | M5 before | M5 after | RTX 4080 before |
-|---|---|---|---|
-| Tabletop, Dabs | 11.8 (84) | 11.0 (91) | 2.5 (408) |
-| Valley, Dabs | 11.5 (87) | 10.8 (92) | 2.7 (376) |
-| Ballroom, Dabs | 12.5 (80) | 11.9 (84) | 2.6 (390) |
-| Ballroom, Swirl | 21.1 (47) | 19.4 (52) | 4.4 (229) |
-| Ballroom, Dabs, brush size 0.6 | 19.0 (53) | 17.2 (58) | 4.1 (243) |
-| Ballroom, not painted | 1.9 (526) | 1.9 (530) | 0.5 (1905) |
-| Ballroom, Dabs, no smoothing | 11.4 (88) | 11.3 (89) | 2.5 (404) |
-| Ballroom, Dabs, half coverage | 8.6 (116) | 8.0 (125) | 1.9 (537) |
-| Ballroom, Dabs, half the pixels | 8.8 (114) | 8.3 (120) | 2.0 (513) |
+| Whole frame, ms (frames a second) | M5 before | M5 after | RTX 4080 before | RTX 4080 after |
+|---|---|---|---|---|
+| Tabletop, Dabs | 11.8 (84) | 11.0 (91) | 2.5 (408) | 2.3 (442) |
+| Valley, Dabs | 11.5 (87) | 10.8 (92) | 2.7 (376) | 2.5 (396) |
+| Ballroom, Dabs | 12.5 (80) | 11.9 (84) | 2.6 (390) | 2.5 (406) |
+| Ballroom, Swirl | 21.1 (47) | 19.4 (52) | 4.4 (229) | 3.9 (260) |
+| Ballroom, Dabs, brush size 0.6 | 19.0 (53) | 17.2 (58) | 4.1 (243) | 3.2 (309) |
+| Ballroom, not painted | 1.9 (526) | 1.9 (530) | 0.5 (1905) | 0.5 (1905) |
+| Ballroom, Dabs, no smoothing | 11.4 (88) | 11.3 (89) | 2.5 (404) | 2.3 (435) |
+| Ballroom, Dabs, half coverage | 8.6 (116) | 8.0 (125) | 1.9 (537) | 1.7 (580) |
+| Ballroom, Dabs, half the pixels | 8.8 (114) | 8.3 (120) | 2.0 (513) | 1.8 (563) |
 
 | RTX 4080 by pass, GPU ms | Scene | Surfaces | Flow | Update strokes | Draw strokes | Finish |
 |---|---|---|---|---|---|---|
-| Tabletop, Dabs | 0.35 | 0.24 | 0.10 | 0.11 | 1.50 | 0.02 |
-| Valley, Dabs | 0.39 | 0.32 | 0.10 | 0.09 | 1.64 | 0.02 |
-| Ballroom, Dabs | 0.33 | 0.26 | 0.12 | 0.11 | 1.60 | 0.03 |
-| Ballroom, Swirl | 0.36 | 0.27 | 0.11 | 0.13 | 3.32 | 0.02 |
+| Tabletop, Dabs | 0.37 | 0.25 | 0.12 | 0.10 | 1.30 | 0.02 |
+| Valley, Dabs | 0.40 | 0.35 | 0.11 | 0.13 | 1.43 | 0.02 |
+| Ballroom, Dabs | 0.35 | 0.26 | 0.12 | 0.12 | 1.43 | 0.02 |
+| Ballroom, Swirl | 0.36 | 0.25 | 0.11 | 0.18 | 2.83 | 0.02 |
+| Portrait, Dabs | 0.26 | 0.11 | 0.10 | 0.10 | 1.18 | 0.02 |
+| Knight, Dabs | 0.27 | 0.17 | 0.09 | 0.09 | 1.24 | 0.02 |
+| Flowers, Dabs | 0.46 | 0.16 | 0.11 | 0.10 | 1.23 | 0.02 |
+| Chess, Dabs | 0.67 | 0.21 | 0.10 | 0.13 | 1.49 | 0.02 |
+| Tokyo, Dabs | 0.40 | 0.32 | 0.09 | 0.12 | 1.43 | 0.02 |
+| Lantern, Dabs | 0.29 | 0.09 | 0.10 | 0.12 | 1.16 | 0.02 |
 
-- Drawing strokes is about two thirds of a Dabs frame and four fifths of a Swirl frame. Nothing else is worth optimising first.
+- Drawing strokes is more than half of a Dabs frame and about three quarters of a Swirl frame. Nothing else is worth optimising first.
 - Updating strokes takes about 0.1 ms, so moving that to compute shaders would not make frames noticeably faster.
-- The laptop took four to five times as long as the desktop, so it sets the limit. Swirl (52 fps) and small brushes (58) still miss 60 fps (16.7 ms) there.
+- Brush size by detail made the desktop faster too: 4-8% in Dabs, 12% in Swirl and 21% with small brushes.
+- The laptop took four to five and a half times as long as the desktop, so it sets the limit. Swirl (51-52 fps) and small brushes (57-58) still miss 60 fps (16.7 ms) there.
 - Halving the pixels saves less than a third on both, so a good part of the cost is per stroke, not per pixel.
 
 ## Ready-made models
 
-27 December 2026, `tools/capture.mjs`, Dabs, 480 x 270, brush size 1, scene and camera moving. The models are in `public/models`, with nothing tuned in the painter for them. The lab page's speed test includes them, but they have not been timed on a real GPU yet.
+27 December 2026, `tools/capture.mjs`, Dabs, 480 x 270, brush size 1, scene and camera moving. The models are in `public/models`, with nothing tuned in the painter for them. Frame times are at the sizes given above.
 
-| Model, what it tests | Bare canvas | Strokes | Layers | Slide |
-|---|---|---|---|---|
-| Portrait: a scanned face, one strong side light | 0.2% | 69,000 | 17.2 | 0.00 |
-| Knight: a cartoon face, walking | 0.5% | 78,000 | 16.6 | 0.00 |
-| Flowers: thin stems, cut-out leaves, glass, light from behind | 0.1% | 85,000 | 17.0 | 0.00 |
-| Chess: many small shiny shapes, low sun | 0.0% | 100,000 | 18.6 | 0.00 |
-| Tokyo: dense street, lettering, wires | 0.1% | 95,000 | 17.2 | 0.03 |
-| Lantern: night, one lamp | 0.2% | 65,000 | 16.4 | 0.02 |
+| Model, what it tests | Bare canvas | Strokes | Layers | Slide | M5, ms (fps) | RTX 4080, ms (fps) |
+|---|---|---|---|---|---|---|
+| Portrait: a scanned face, one strong side light | 0.2% | 69,000 | 17.2 | 0.00 | 9.0 (111) | 1.8 (541) |
+| Knight: a cartoon face, walking | 0.5% | 78,000 | 16.6 | 0.00 | 9.6 (104) | 2.1 (479) |
+| Flowers: thin stems, cut-out leaves, glass, light from behind | 0.1% | 85,000 | 17.0 | 0.00 | 10.8 (92) | 2.1 (471) |
+| Chess: many small shiny shapes, low sun | 0.0% | 100,000 | 18.6 | 0.00 | 14.5 (69) | 2.7 (369) |
+| Tokyo: dense street, lettering, wires | 0.1% | 95,000 | 17.2 | 0.03 | 12.9 (78) | 2.5 (394) |
+| Lantern: night, one lamp | 0.2% | 65,000 | 16.4 | 0.02 | 8.5 (118) | 1.8 (548) |
 
+- All six pass 60 fps in Dabs on both machines. Chess is the slowest. On the desktop its extra time is mostly in drawing the ordinary scene (0.67 ms, against 0.35 for Ballroom), not in painting. Its glass pawns are a likely cause, because three.js draws the solid objects a second time for see-through materials.
 - Holds up: the face stays recognisable, with eyelids, nose, lips and the shadow edge intact. The knight's eyes, the chess pieces and the night scene read clearly too. The scanned face has closed eyes, so a realistic open eye is still untested.
 - Breaks: wires turn into dashes, small lettering is lost, and stems behind glass break up, because glass is painted as a solid surface with the picture on it.
 - Breaks in motion: the walking knight's legs and sword get ragged, and a rim of bare toned canvas shows where something has just moved away from the background.
