@@ -13,6 +13,7 @@ npm run check    # what to run before pushing
 
 - `src/painter.ts`: the renderer. It reads only colour, world position, normal and surface motion, so scenes need no setup.
 - `src/frame-reader.ts`: paints from a finished picture instead of a scene, by finding its motion.
+- `src/outside.ts`: shared windows, videos and pictures from outside three.js, for both pages.
 - `src/frames.ts`, `frames.html`: the page that paints a game window, a video or a picture.
 - `src/scenes.ts`: ordinary test scenes with no paint-specific code.
 - `src/models.ts`: ready-made models, and any `.glb` you open. The files are in `public/models`, with their [credits and licences](public/models/CREDITS.md).

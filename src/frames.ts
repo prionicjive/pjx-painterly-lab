@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Blinkers, FrameReader, type Given } from './frame-reader';
 import { GpuTimer } from './gpu-timer';
+import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
 import { Painter, STYLES, type StyleName, type View } from './painter';
 import { dancers } from './scenes';
 import { speedTest, type SpeedCase } from './speed-test';
@@ -19,18 +20,6 @@ const GIVEN: Record<Given, string> = {
   motion: 'Plus motion',
   scene: 'Full scene',
 };
-const MOST_PIXELS = 2.1e6;
-
-/** Pixels from outside: a video or shared window (which has a `video`), or a still picture. */
-interface Source {
-  texture: THREE.Texture;
-  width(): number;
-  height(): number;
-  video?: HTMLVideoElement;
-  /** True once for each new picture. */
-  fresh: boolean;
-}
-
 function start(): void {
   const canvas = $<HTMLCanvasElement>('c');
   let renderer: THREE.WebGLRenderer, painter: Painter;
@@ -44,16 +33,16 @@ function start(): void {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const reader = new FrameReader(renderer),
+    outside = new OutsidePainter(renderer, painter, reader),
     blinkers = new Blinkers(renderer, reader),
     camera = new THREE.PerspectiveCamera(42, 1, 0.05, 250),
     test = dancers();
   painter.filter = blinkers.filter;
   painter.scale = test.scale;
-  let source: Source | null = null,
+  let source: Outside | null = null,
     view: View = 'strokes',
     style: StyleName = 'Dabs',
     time = 0,
-    arrived = 0, // new pictures from the video since the live counter last changed
     manual = false;
 
   function size(): void {
@@ -62,7 +51,7 @@ function start(): void {
     let w = box.width * dpr,
       h = box.height * dpr;
     if (source) {
-      const a = source.width() / source.height();
+      const a = source.width / source.height;
       if (!(a > 0)) return;
       if (w / h > a) w = h * a;
       else h = w / a;
@@ -79,10 +68,8 @@ function start(): void {
 
   function tick(dt: number): void {
     if (source) {
-      const fresh = source.fresh || manual; // the speed test looks for motion in every frame, new or not
-      source.fresh = false;
-      if (view === 'scene') blit(source.texture);
-      else painter.paintFrame(reader.read({ picture: source.texture, fresh }, painter.w, painter.h), dt, view);
+      if (!manual && source.reshaped()) size();
+      outside.paint(source, dt, view, 0.5, manual); // the speed test looks for motion in every frame, new or not
       return;
     }
     time += dt;
@@ -96,28 +83,9 @@ function start(): void {
     painter.render(test.scene, camera, dt, view);
   }
 
-  const plain = new THREE.Scene(),
-    flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
-    sheet = new THREE.MeshBasicMaterial({ toneMapped: false });
-  plain.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), sheet));
-  function blit(t: THREE.Texture): void {
-    const kept = renderer.outputColorSpace;
-    renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the picture is already in display colours
-    sheet.map = t;
-    renderer.setRenderTarget(null);
-    renderer.render(plain, flat);
-    renderer.outputColorSpace = kept;
-  }
-
   // Sources
-  function use(next: Source | null): void {
-    const old = source?.video;
-    if (old) {
-      (old.srcObject as MediaStream | null)?.getTracks().forEach((t) => t.stop());
-      old.pause();
-      if (old.src) URL.revokeObjectURL(old.src);
-    }
-    source?.texture.dispose();
+  function use(next: Outside | null): void {
+    source?.close();
     source = next;
     $('givenBox').hidden = !!next;
     $('test').setAttribute('aria-pressed', String(!next));
@@ -126,42 +94,14 @@ function start(): void {
     size();
     say('');
   }
-  async function useVideo(fill: (v: HTMLVideoElement) => void): Promise<void> {
-    const video = document.createElement('video');
-    video.muted = video.loop = video.playsInline = true;
-    fill(video);
-    await video.play();
-    const s: Source = {
-      texture: new THREE.VideoTexture(video),
-      width: () => video.videoWidth,
-      height: () => video.videoHeight,
-      video,
-      fresh: true,
-    };
-    if ('requestVideoFrameCallback' in video) {
-      let seen = 0;
-      const next: VideoFrameRequestCallback = (_, { presentedFrames }) => {
-        s.fresh = true;
-        if (seen) arrived += presentedFrames - seen; // counts pictures this page was too busy to take, too
-        seen = presentedFrames;
-        if (!manual) size(); // a shared window can change shape
-        if (source === s) video.requestVideoFrameCallback(next);
-      };
-      use(s);
-      video.requestVideoFrameCallback(next);
-    } else use(s);
-  }
   $('share').onclick = async () => {
-    if (!navigator.mediaDevices?.getDisplayMedia)
-      return say('This browser cannot share a window. Try desktop Chrome or Edge.');
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60 }, audio: false });
-      stream.getVideoTracks()[0].onended = () => {
-        if (source?.video?.srcObject === stream) use(null);
-      };
-      await useVideo((v) => (v.srcObject = stream));
+      const next = await Outside.share((it) => {
+        if (source === it) use(null);
+      });
+      if (next) use(next);
     } catch (e) {
-      if ((e as Error).name !== 'NotAllowedError') say('Could not share that window. (' + (e as Error).message + ')');
+      say('Could not share that window. ' + (e as Error).message);
     }
   };
   const file = $<HTMLInputElement>('file');
@@ -169,15 +109,9 @@ function start(): void {
     const f = file.files?.[0];
     file.value = '';
     if (!f) return;
-    const url = URL.createObjectURL(f);
     try {
-      if (f.type.startsWith('video/')) return await useVideo((v) => (v.src = url));
-      const texture = await new THREE.TextureLoader().loadAsync(url),
-        image = texture.image as HTMLImageElement;
-      URL.revokeObjectURL(url);
-      use({ texture, width: () => image.width, height: () => image.height, fresh: true });
+      use(await Outside.open(f));
     } catch (e) {
-      URL.revokeObjectURL(url);
       say('Could not open that file. (' + ((e as Error).message || 'unknown format') + ')');
     }
   };
@@ -267,7 +201,7 @@ function start(): void {
         },
       );
       const what = shared
-        ? `Your picture (${shared.width()} × ${shared.height()}), ${style}, size ${kept.size}`
+        ? `Your picture (${shared.width} × ${shared.height}), ${style}, size ${kept.size}`
         : 'Ballroom, Dabs';
       out.textContent = `${what}, painted at ${canvas.width} × ${canvas.height}\n\n${tables}`;
       if (shared)
@@ -294,13 +228,15 @@ function start(): void {
   use(null);
   let last = 0,
     since = 0,
-    painted = 0;
+    painted = 0,
+    arrived = 0; // the source's count when the live counter last changed
   renderer.setAnimationLoop((t) => {
     const dt = Math.min(0.1, (t - last) / 1000 || 0.016);
     last = t;
     if (manual) {
       since = t;
-      painted = arrived = 0;
+      painted = 0;
+      arrived = source?.arrived ?? 0;
       return;
     }
     tick(dt);
@@ -308,10 +244,11 @@ function start(): void {
     if (t - since < 1000) return;
     const rate = (n: number) => Math.round((n * 1000) / (t - since));
     $('rate').textContent =
-      (source?.video ? `${rate(arrived)} new pictures a second arriving. ` : '') +
+      (source?.video ? `${rate(Math.max(0, source.arrived - arrived))} new pictures a second arriving. ` : '') +
       `Painting ${rate(painted)} times a second.`;
     since = t;
-    painted = arrived = 0;
+    painted = 0;
+    arrived = source?.arrived ?? 0;
   });
   // Handle for stepping frames in tests. Only on a local server.
   if (location.hostname === 'localhost')
