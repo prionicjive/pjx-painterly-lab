@@ -15,7 +15,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 - Pure post-processing (anisotropic Kuwahara) looks good in stills, but its texture slides over surfaces in motion.
 - Slide score, 0 = moves with the surface, 1 = stays put on the screen: post-processing 1.00, brushstrokes 0.00-0.02. This is from `tools/capture.mjs`, which tracks paint relief as the camera swings. The first prototype's scores (0.90-0.97 and 0.37-0.53) came from another method and do not compare.
-- Both take about 3-4 ms a frame at 1084 x 860 on an RTX 4080, before the pool was enlarged. Slower hardware is untested.
+- Both take about 3-4 ms a frame at 1084 x 860 on an RTX 4080, before the pool was enlarged. That figure came from another method. Laptop timings are below.
 
 ## Known weak spots
 
@@ -36,9 +36,29 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 | Valley, 1.0 | 0.9 / 0.2% | 62,000 / 80,000 | 14.7 / 19.1 |
 | Ballroom, 1.0 | 1.5 / 0.4% | 59,000 / 77,000 | 14.0 / 18.4 |
 
-- The old pool was already slightly short at size 1. Filling it adds about 30% more paint there, and three times as much at 0.6. GPU cost of that is not measured yet.
-- A 15-inch MacBook Air (M5) needs far more than the 16.7 ms that 60 fps allows at 1718 x 1222. The first test gave 38-44 ms for Dabs and 87 ms for Swirl, but it added up GPU timer queries that are not reliable on Apple GPUs. Treat those as rough until the reworked test is run there.
+- The old pool was already slightly short at size 1. Filling it adds about 30% more paint there, and three times as much at 0.6.
 - Swirl shades each pixel about twice as often as Dabs, because its strokes are longer.
+
+## Frame time
+
+27 December 2026, 15-inch MacBook Air (M5), 1718 x 1222, from the lab page's speed test.
+
+| Whole frame | ms | Frames a second |
+|---|---|---|
+| Tabletop, Dabs | 11.8 | 84 |
+| Valley, Dabs | 11.5 | 87 |
+| Ballroom, Dabs | 12.5 | 80 |
+| Ballroom, Swirl | 21.1 | 47 |
+| Ballroom, Dabs, brush size 0.6 | 19.0 | 53 |
+| Ballroom, not painted | 1.9 | 526 |
+| Ballroom, Dabs, no smoothing | 11.4 | 88 |
+| Ballroom, Dabs, half coverage | 8.6 | 116 |
+| Ballroom, Dabs, half the pixels | 8.8 | 114 |
+
+- Painting costs about 10.6 ms. The strokes are most of it: halving their number saves 3.9 ms.
+- Halving the pixels saves only 3.7 ms, so a good part of the cost is per stroke, not per pixel.
+- Dropping MSAA saves about 1 ms.
+- Swirl and small brushes miss 60 fps (16.7 ms) here. The enlarged pool has not been timed on the RTX 4080.
 
 ## Ideas, not yet tried
 
