@@ -89,7 +89,8 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Strokes turn with their surface only when motion is supplied. Reading the turn from guessed motion made slip worse (7.5° against 6.0°).
 - With low `follows`, slide says little: it only compares two weak matches.
 - A real game works: 190 frames of FreeDoom, painted from its screen alone. The score bar and weapon get painted too, and small text becomes unreadable.
-- Nothing here has been timed on a real GPU yet. The "Test the speed" button on `frames.html` does that. It times the shared window, video or picture if there is one, looking for motion in every frame, and the Ballroom otherwise.
+- Frame time on the RTX 4080, Taylor's own game window (2416 x 1440, painted at 1794 x 1069), Dabs: 2.0 ms. By pass: read picture 0.42 (finding the motion), flow 0.09, update strokes 0.11, draw strokes 1.26, finish 0.02. So it costs about the same as painting a scene, whose surface pass (0.1-0.35 ms) is replaced by reading the picture. The search stops early on pictures that hardly change, so fast motion may cost slightly more.
+- That is painting alone. Capturing a window through the browser adds a delay and a frame-rate limit, which have not been measured.
 
 ## Frame time
 

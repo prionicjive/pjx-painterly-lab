@@ -245,3 +245,7 @@ canvas.fit {
 a {
   color: inherit;
 }
+#rate {
+  margin: 0 0 8px;
+  font-variant-numeric: tabular-nums;
+}

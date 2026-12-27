@@ -53,6 +53,7 @@ function start(): void {
     view: View = 'strokes',
     style: StyleName = 'Dabs',
     time = 0,
+    arrived = 0, // new pictures from the video since the live counter last changed
     manual = false;
 
   function size(): void {
@@ -138,8 +139,11 @@ function start(): void {
       fresh: true,
     };
     if ('requestVideoFrameCallback' in video) {
-      const next = () => {
+      let seen = 0;
+      const next: VideoFrameRequestCallback = (_, { presentedFrames }) => {
         s.fresh = true;
+        if (seen) arrived += presentedFrames - seen; // counts pictures this page was too busy to take, too
+        seen = presentedFrames;
         if (!manual) size(); // a shared window can change shape
         if (source === s) video.requestVideoFrameCallback(next);
       };
@@ -232,18 +236,18 @@ function start(): void {
       },
     });
     try {
-      const show = (name: string, v: View): SpeedCase => ({
+      const show = (name: string): SpeedCase => ({
         name,
-        split: v !== 'scene',
+        split: true,
         setup() {
-          view = v;
+          view = 'strokes';
           reader.reset();
           painter.repaint();
         },
       });
       const tables = await speedTest(
         shared
-          ? [show('Painted', 'strokes'), show('Not painted', 'scene')]
+          ? [show('Painted')]
           : [
               ...(Object.keys(GIVEN) as Given[]).map((g) => one(GIVEN[g], () => setGiven(g))),
               one('Not painted', () => (view = 'scene')),
@@ -266,6 +270,9 @@ function start(): void {
         ? `Your picture (${shared.width()} × ${shared.height()}), ${style}, size ${kept.size}`
         : 'Ballroom, Dabs';
       out.textContent = `${what}, painted at ${canvas.width} × ${canvas.height}\n\n${tables}`;
+      if (shared)
+        out.textContent +=
+          '\n\nThis is painting alone. The game drawing itself and the browser capturing it are extra.';
     } catch (e) {
       out.textContent = (e as Error).message;
     }
@@ -285,11 +292,26 @@ function start(): void {
     if (!manual) size();
   }).observe($('stage'));
   use(null);
-  let last = 0;
+  let last = 0,
+    since = 0,
+    painted = 0;
   renderer.setAnimationLoop((t) => {
     const dt = Math.min(0.1, (t - last) / 1000 || 0.016);
     last = t;
-    if (!manual) tick(dt);
+    if (manual) {
+      since = t;
+      painted = arrived = 0;
+      return;
+    }
+    tick(dt);
+    painted++;
+    if (t - since < 1000) return;
+    const rate = (n: number) => Math.round((n * 1000) / (t - since));
+    $('rate').textContent =
+      (source?.video ? `${rate(arrived)} new pictures a second arriving. ` : '') +
+      `Painting ${rate(painted)} times a second.`;
+    since = t;
+    painted = arrived = 0;
   });
   // Handle for stepping frames in tests. Only on a local server.
   if (location.hostname === 'localhost')
