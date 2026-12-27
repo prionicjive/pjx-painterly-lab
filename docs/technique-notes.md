@@ -7,7 +7,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 ## Current approach
 
 - Reads colour, position, surface direction and motion from each frame.
-- Each stroke remembers a spot in the world and rides with that surface. New ones appear only where coverage thins. There are about 60,000-200,000, depending on the picture and brush.
+- Each stroke remembers a spot in the world and rides and turns with that surface. New ones appear only where coverage thins. There are about 60,000-200,000, depending on the picture and brush.
 - Paint thickness, canvas texture and colour grading are post-processing.
 - Styles: Dabs, Swirl, Knife, Dry.
 
@@ -52,6 +52,24 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - What separates a small shape from an edge is edges in several directions close together. Edge strength alone cannot: it marks every long silhouette and fold too.
 - There are about 30% more strokes, but no more paint on each pixel. Fine strokes now use 10 points instead of 18, so there are fewer points to work out in total. On the M5 laptop, frames got 5-9% faster; see below.
 - A flat picture works too, from colour edges alone, but fewer places count as small shapes (5% of the picture, against 20% for the same view in 3D).
+
+## Turning with the surface
+
+27 December 2026. Ballroom, Dabs, camera still, 480 x 270, `slip` from `tools/capture.mjs`: how far strokes on the dancers point from where the surface carried them, after 1/6 s. "Before" keeps a direction on the screen.
+
+| | Before | After |
+|---|---|---|
+| Usual slip | 3.9° | 1.8° |
+| Worst tenth | 14.4° or more | 8.8° or more |
+| Strokes that swapped ends | 5.9% | 0% |
+
+- Swapped ends came from storing the direction as a doubled screen angle, which wraps at vertical.
+- Stills look the same, and coverage, layers and slide did not change (within 0.1%, 0.1 and 0.01).
+- Directions still ease towards the flow, over about 1 s instead of 0.3 s. With no easing the slip is smaller still (0.8° against 1.5° in a close-up test), but strokes then follow the form less well (10.6° off the flow against 7.5°; before, 8.3°).
+- The paint pattern on the dancers is not measurably steadier: in the same close-up, relief carried along with the surface matched 0.18 after 1/6 s, against 0.16 before. Turning off easing, bending, fading or clipping did not change that much either. Fine bristles are 2-3 pixels wide there, so this score is strict.
+- About 14% of the strokes on the dancers are replaced every 1/6 s. Almost all of it comes from the crowding rule: with that off, almost none are.
+- On the walking knight's rigid parts, usual slip went from 2.1° to 0.6°.
+- Frame time, run back to back with the version before: no change on the RTX 4080 (within 2%, both ways). On the M5 laptop, on battery, painted frames took about 1% longer on average; most were within 2%, and the largest rise was Tokyo, 13.0 to 13.6 ms. Ballroom in Dabs went from 11.8 to 12.0 ms and in Swirl from 19.4 to 19.5.
 
 ## Frame time
 

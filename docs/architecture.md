@@ -8,7 +8,7 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 |---|---|---|---|
 | 1 | Scene | full, half-float, 4x MSAA | The ordinary lit picture |
 | 2 | `mResolve` | full, 8-bit, mipmapped | Tone-mapped colour (`ldr`). `view: 'scene'` stops here |
-| 3 | `gmat` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal, world motion. Draws the scene's geometry a second time |
+| 3 | `gmat` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal, world motion + spin. Draws the scene's geometry a second time |
 | 4 | `mTensor`, `mBlur` x 2 | half | Edges found in colour, normals and depth, smoothed |
 | 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), which brush belongs here (`w`, 0 to 3) |
 | 6 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
@@ -29,7 +29,7 @@ The pool is a texture 256 slots wide, ping-ponged each frame. `fitPool` gives ea
 |---|---|---|
 | `s0` | World position | Life: 0 empty, 0 to 1 growing or full, below 0 lifting off |
 | `s1` | Colour | Random seed |
-| `s2` | `xy` direction (screen space, doubled angle), `z` random | Random; below 0.5 flips the stroke |
+| `s2` | Direction along the surface, in the world | Random |
 
 Rows set the brush size, and slots are drawn in row order, so broad strokes always go under fine ones:
 
@@ -48,7 +48,8 @@ Each step, a stroke:
 
 1. Finds its surface again using the motion target, and moves with it.
 2. Dries off if the surface is hidden or lost, or if its cell is overcrowded.
-3. Eases its colour and direction towards what is now under it.
+3. Turns with its surface: its direction is laid flat on the new normal, then turned by the spin, which is how far the surface rotated about its normal since the last frame. The surface pass gets the spin from how motion varies across each triangle, so it works for rigid and skinned meshes with no extra memory.
+4. Eases its colour towards what is now under it, and its direction slowly (over about 1 s) towards the flow.
 
 An empty slot tries four random places and starts a stroke at the one that is thinnest.
 
