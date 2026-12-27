@@ -13,7 +13,9 @@ import * as THREE from 'three';
 import type { PassTimer } from './gpu-timer';
 
 const N = 256, // strokes in one row of the pool
-  SPACING = [19, 10.5, 6], // pixels between strokes of each brush size, broad to fine
+  SIZES = [1.25, 0.5, 0.25, 0.125], // the four brushes, broad to finest, as shares of the brush width
+  SPACING = [23.75, 10.5, 6, 3.2], // pixels between strokes of each brush
+  SHARE = [1, 1, 0.8, 0.15], // how much of the picture each brush has slots for; the finest goes only on small shapes
   SPARE = 1.6; // slots per stroke wanted: a cell may hold 1.6 times its share, and new strokes need empty slots
 const OVER = 1.07; // paint a little past the frame so strokes enter from outside it
 const V3 = THREE.Vector3,
@@ -82,14 +84,13 @@ S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec
  else{s.P=a.xyz;s.N=texelFetch(gNor,p,0).xyz;s.D=texelFetch(gDis,p,0).xyz;}return s;}
 `;
 const CELL = `
-uniform vec3 spacing; uniform float coverage;
+uniform vec4 spacing; uniform float coverage;
 vec2 cellOf(vec2 uv,int L){return floor(uv*res/(2.*spacing[L]));}
-ivec2 cellTexel(vec2 uv,int L){return ivec2(cellOf(uv,L))+ivec2(L==0?0:L==1?256:512,0);}
+ivec2 cellTexel(vec2 uv,int L){return ivec2(cellOf(uv,L))+ivec2(L==0?0:L==1?256:L==2?512:1024,0);}
 `;
-// The pool is a texture split by row into three brush sizes; `rows` holds where each begins, and the end.
-const LAYER = `uniform ivec4 rows; int layerOf(int y){return y<rows.y?0:y<rows.z?1:2;}\n`;
-
-type Rows = [number, number, number, number];
+// The pool is a texture split by row into four brush sizes; `rows` holds where each ends.
+const LAYER = `uniform ivec4 rows; int layerOf(int y){return y<rows.x?0:y<rows.y?1:y<rows.z?2:3;}
+const float SIZES[4]=float[4](${SIZES.map((s) => s.toFixed(4)).join()});\n`;
 
 function pass(frag: string, uniforms: Values, n = 1): THREE.RawShaderMaterial {
   return new THREE.RawShaderMaterial({
@@ -252,7 +253,7 @@ void main(){vec4 s=vec4(0.);float W=0.;for(int i=-6;i<=6;i++){float w=exp(-float
   );
   const mFlow = pass(
     SURF +
-      `uniform sampler2D ten;uniform float swirl,worldScale;
+      `uniform sampler2D ten;uniform float swirl,worldScale,smallPx;
 void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(ten,uv,4.5);
  vec3 T=a.xyz+b.xyz*.25+c.xyz*.08; vec2 d=-vec2(T.x-T.y,2.*T.z);          // direction ALONG edges, as a doubled angle
  float A=length(d)/(T.x+T.y+1e-6);
@@ -261,8 +262,13 @@ void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(t
  vec2 g=vec2(vn3(q+rx*e)-n0,vn3(q+ry*e)-n0)/e;vec2 tg=normalize(vec2(-g.y,g.x)+1e-5);
  vec2 quiet=mix(vec2(1.,0.),vec2(tg.x*tg.x-tg.y*tg.y,2.*tg.x*tg.y),clamp(swirl,0.,1.));
  d+=quiet*(.0006+.006*swirl);
- o0=vec4(normalize(d+1e-9),A,mix(a.w,b.w,.35));}`,
-    { ...surf(), ten: t, swirl: 0, worldScale: 1 },
+ // Which brush belongs here: 0 = broad only, 1 = medium too, 2 = fine too, 3 = finest too.
+ // A small shape has edges running in several directions close together; a long edge or a fold has only one.
+ vec3 W=textureLod(ten,uv,log2(max(smallPx,1.))).xyz;float edge=mix(a.w,b.w,.35);
+ float small=sqrt(max(0.,.5*(W.x+W.y-length(vec2(W.x-W.y,2.*W.z)))));
+ float level=smoothstep(.03,.2,edge)+smoothstep(.10,.38,edge)*(1.+smoothstep(.20,.36,small));
+ o0=vec4(normalize(d+1e-9),A,level);}`,
+    { ...surf(), ten: t, swirl: 0, worldScale: 1, smallPx: 16 },
   );
 
   // One step in the life of every stroke.
@@ -271,8 +277,8 @@ void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(t
       CELL +
       LAYER +
       `uniform sampler2D s0,s1,s2,ldr,flow,cnt;uniform float dt,frame,since,repaint,widthPx;uniform bool wipe;
-float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==2?smoothstep(.10,.38,d):L==1?mix(.75,1.,smoothstep(.03,.2,d)):1.;return 4.*coverage*k;}
-vec3 pick(vec2 uv,int L){return textureLod(ldr,uv,max(0.,log2(widthPx*(L==0?1.:L==1?.5:.25))-2.2)).rgb;}
+float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);return 4.*coverage*k;}
+vec3 pick(vec2 uv,int L){return textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;}
 void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
  vec4 a=texelFetch(s0,ij,0),b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);float life=wipe?0.:a.w;
  vec4 rnd=rnd4(ij,frame,0);
@@ -292,11 +298,11 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
    if(ok){vec3 t=pick(qc,L);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+22.*distance(b.rgb,t))));
   vec2 d=textureLod(flow,qc,0.).xy;c.xy=normalize(mix(c.xy,d,1.-exp(-dt*3.5))+1e-6);
   float n=texelFetch(cnt,cellTexel(qc,L),0).r,T=want(qc,L);
-  if(n>T*1.6+1.&&rnd.x<(n-T*1.6)/n*dt*3.)life=-1.;
+  if(n>T*1.6+min(T,1.)&&rnd.x<(n-T*1.6)/n*dt*3.)life=-1.;
   if(rnd.y<repaint*dt)life=-1.;}}
   a=vec4(P,life);
  }else{a=vec4(0.);
-  float start=L==0?0.:L==1?.45:1.;
+  float start=float(L)*.48;
   if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.;
    for(int i=0;i<4;i++){vec2 u=rnd4(ij,frame,i+1).xy;float T=want(u,L),n=texelFetch(cnt,cellTexel(u,L),0).r;
   float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
@@ -305,7 +311,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
  o0=a;o1=b;o2=c;}`,
     {
       ...surf(),
-      spacing: new V3(),
+      spacing: new THREE.Vector4(),
       coverage: 1,
       s0: t,
       s1: t,
@@ -328,8 +334,8 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   const mMove = pass(
     LAYER +
       `uniform sampler2D s0,s1,s2;uniform ivec4 was;
-void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);ij.y+=was[L]-rows[L];
- if(ij.y>=was[L+1]){o0=o1=o2=vec4(0.);return;}
+void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);if(L>0)ij.y+=was[L-1]-rows[L-1];
+ if(ij.y>=was[L]){o0=o1=o2=vec4(0.);return;}
  o0=texelFetch(s0,ij,0);o1=texelFetch(s1,ij,0);o2=texelFetch(s2,ij,0);}`,
     { s0: t, s1: t, s2: t, rows: new THREE.Vector4(), was: new THREE.Vector4() },
     3,
@@ -447,7 +453,7 @@ function makeStrokes(): [THREE.Scene, THREE.RawShaderMaterial, THREE.Scene, THRE
       `in vec3 position;uniform sampler2D s0;
 void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFetch(s0,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);gl_PointSize=1.;
  if(a.w<=0.||q.z<=0.||any(lessThan(q.xy,vec2(0.)))||any(greaterThanEqual(q.xy,vec2(1.)))){gl_Position=vec4(9.,9.,9.,1.);return;}
- gl_Position=vec4((vec2(cellTexel(q.xy,L))+.5)/vec2(1024.,512.)*2.-1.,0.,1.);}`,
+ gl_Position=vec4((vec2(cellTexel(q.xy,L))+.5)/vec2(2048.,512.)*2.-1.,0.,1.);}`,
     `precision highp float;out vec4 o;void main(){o=vec4(1.);}`,
     {
       ...surf,
@@ -457,7 +463,7 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
       cam: new V3(),
       s0: null,
       rows: new THREE.Vector4(),
-      spacing: new V3(),
+      spacing: new THREE.Vector4(),
       coverage: 1,
     },
     {
@@ -469,28 +475,32 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
     true,
   );
 
-  const seg = 8,
-    pos: number[] = [],
-    idx: number[] = [];
-  for (let i = 0; i <= seg; i++) for (const y of [-1, 1]) pos.push((i / seg) * 2 - 1, y, 0);
-  for (let i = 0; i < seg; i++) {
-    const a = i * 2;
-    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-  }
-  const g = new THREE.InstancedBufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-  g.setIndex(idx);
+  // A ribbon that bends along the flow. z says which half of the pool it draws: 0 = the two broader brushes, 1 = the
+  // two finer ones. Those are most of the strokes and too short to show a coarser bend, so they get half the segments.
+  const ribbon = (seg: number, half: number) => {
+    const pos: number[] = [],
+      idx: number[] = [];
+    for (let i = 0; i <= seg; i++) for (const y of [-1, 1]) pos.push((i / seg) * 2 - 1, y, half);
+    for (let i = 0; i < seg; i++) {
+      const a = i * 2;
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    const g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    g.setIndex(idx);
+    return g;
+  };
   const [sStroke, mStroke] = mk(
-    g,
+    ribbon(8, 0),
     HEAD +
       SURF +
       LAYER +
-      `in vec3 position;uniform sampler2D s0,s1,s2,flow;uniform float widthPx,lengthPx,curl,vary;
-out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHalf;flat out vec2 vPx;
+      `in vec3 position;uniform sampler2D s0,s1,s2,flow;uniform float widthPx,lengthPx,curl,vary,loose;
+out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
-void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
+void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?rows.y:0));vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
  vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);if(q.z<=0.)return;
- float k=L==0?1.:L==1?.5:.25;vec4 r=h42(vec2(b.w*913.,c.z*719.));
+ float k=SIZES[L];vec4 r=h42(vec2(b.w*913.,c.z*719.));
  float W=widthPx*k*(.75+.5*r.x)*.5,Ln=lengthPx*k*(.7+.6*r.y)*.5;Ln=max(Ln,W*1.1);
  vec2 p=q.xy*res,t=dirOf(c.xy);float an=(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
  if(c.w<.5)t=-t;float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
@@ -498,18 +508,19 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
  vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*position.y;
  S s=surf(clamp(q.xy,0.,1.));
  vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vP=a.xyz;vN=s.N;vId=s.id;vLife=a.w;vR=r;vHalf=Ln*pxW*q.z;
+ float neat=L==3?.5:1.;vLoose=loose*neat;   // the finest brush keeps to its shape and colour
  vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.z*511.,b.w*377.))-.5;
- col+=vary*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
+ col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
  gl_Position=vec4(p/res*2.-1.,0.,1.);}`,
     HEAD +
       SURF +
-      `in vec2 vT;flat in vec3 vC,vP,vN;flat in vec4 vR;flat in float vId,vLife,vHalf;flat in vec2 vPx;uniform sampler2D brush;uniform float loose,vary;
+      `in vec2 vT;flat in vec3 vC,vP,vN;flat in vec4 vR;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush;uniform float vary;
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
 void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,vR.z>.5?vT.y:1.-vT.y);vec4 b=texture(brush,bt);float a=smoothstep(.15,.6,b.a);
  float grown=clamp(abs(vLife),0.,1.);if(vLife>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
  if(vLife<0.)a*=smoothstep(0.,.25,grown*1.25-b.r);                                                              // lifts off bristle by bristle
  if(a<.01)discard;
- vec2 to=vPx-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(loose*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
+ vec2 to=vPx-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(vLoose*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
  S s=surf(at);if((s.id<.5)!=(vId<.5))discard;
  if(vId>.5){float off=abs(dot(s.P-vP,vN)),tol=vHalf*(abs(s.id-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
  vec3 c=vC*(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*a,0.,0.,a);}`,
@@ -539,6 +550,10 @@ void main(){vec2 bt=vec2((floor(vR.w*4.)+clamp(vT.x,.004,.996))*.25,vR.z>.5?vT.y
     },
     false,
   );
+  const finer = new THREE.Mesh(ribbon(4, 1), mStroke);
+  finer.frustumCulled = false;
+  finer.renderOrder = 1; // over the broader strokes
+  sStroke.add(finer);
   return [sCount, mCount, sStroke, mStroke];
 }
 
@@ -575,7 +590,8 @@ export class Painter {
     depthBuffer: false,
     ...o,
   });
-  private rows: Rows = [0, 0, 0, 0];
+  /** The row where each brush begins, then the end. */
+  private rows = [0, 0, 0, 0, 0];
   private state!: [Target, Target];
   private readonly count: Target;
   private readonly brush: Target;
@@ -611,7 +627,7 @@ export class Painter {
     this.quad.frustumCulled = false;
     this.qs.add(this.quad);
     const f = this.f;
-    this.count = new THREE.WebGLRenderTarget(1024, 512, f(THREE.HalfFloatType));
+    this.count = new THREE.WebGLRenderTarget(2048, 512, f(THREE.HalfFloatType));
     this.brush = new THREE.WebGLRenderTarget(
       1024,
       256,
@@ -624,7 +640,7 @@ export class Painter {
     );
     this.m = makeMaterials();
     [this.sCount, this.mCount, this.sStroke, this.mStroke] = makeStrokes();
-    this.resizePool([1, 1, 1]);
+    this.resizePool(SIZES.map(() => 1));
     this.setSize(1280, 720);
   }
 
@@ -671,32 +687,38 @@ export class Painter {
 
   /** Give each brush size this many rows of strokes, keeping the strokes already painted. */
   private resizePool(size: number[]): void {
-    const rows: Rows = [0, size[0], size[0] + size[1], size[0] + size[1] + size[2]],
-      pool = () => new THREE.WebGLRenderTarget(N, rows[3], this.f(THREE.FloatType, { count: 3 })),
+    const rows = [0];
+    for (const n of size) rows.push(rows[rows.length - 1] + n);
+    const total = rows[rows.length - 1],
+      pool = () => new THREE.WebGLRenderTarget(N, total, this.f(THREE.FloatType, { count: 3 })),
       old = this.state as [Target, Target] | undefined;
     this.state = [pool(), pool()];
     if (old) {
       const [s0, s1, s2] = old[0].textures;
-      this.run(this.m.mMove, this.state[0], { s0, s1, s2, rows, was: this.rows });
+      this.run(this.m.mMove, this.state[0], { s0, s1, s2, rows: rows.slice(1), was: this.rows.slice(1) });
       for (const t of old) t.dispose();
     }
     this.rows = rows;
-    for (const scene of [this.sCount, this.sStroke])
-      ((scene.children[0] as THREE.Mesh).geometry as THREE.InstancedBufferGeometry).instanceCount = N * rows[3];
+    const draw = (o: THREE.Object3D, n: number) => {
+      ((o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry).instanceCount = N * n;
+    };
+    draw(this.sCount.children[0], total);
+    draw(this.sStroke.children[0], rows[2]);
+    draw(this.sStroke.children[1], total - rows[2]);
   }
 
   /** Make room for the strokes this brush needs. Returns the brush size to use, larger if they would be too many. */
   private fitPool(size: number, unit: number): number {
     const want = (s: number) =>
-        SPACING.map((d) => Math.ceil((SPARE * this.p.coverage * this.w * this.h) / (d * s * unit) ** 2 / N)),
+        SPACING.map((d, i) => Math.ceil((SHARE[i] * SPARE * this.p.coverage * this.w * this.h) / (d * s * unit) ** 2 / N)),
       most = Math.floor(this.maxStrokes / N),
-      sum = (a: number[]) => a[0] + a[1] + a[2];
+      sum = (a: number[]) => a.reduce((x, y) => x + y);
     let need = want(size);
     if (sum(need) > most) {
-      size *= Math.sqrt(sum(need) / (most - 3)); // 3 rows allow for rounding up
+      size *= Math.sqrt(sum(need) / (most - SIZES.length)); // the spare rows allow for rounding up
       need = want(size);
     }
-    const have = [0, 1, 2].map((i) => this.rows[i + 1] - this.rows[i]);
+    const have = SIZES.map((_, i) => this.rows[i + 1] - this.rows[i]);
     // Grow a little past the need, and shrink only when far too big, so dragging a slider rarely resizes.
     if (need.some((n, i) => n > have[i]) || sum(have) > sum(need) * 2) {
       const roomy = need.map((n) => Math.ceil(n * 1.15));
@@ -869,7 +891,13 @@ export class Painter {
     this.run(this.m.mTensor, this.tenA, { ...surf, ldr: this.ldr.texture });
     this.run(this.m.mBlur, this.tenB, { src: this.tenA.texture, dir: new V2(unit / hw, 0) });
     this.run(this.m.mBlur, this.ten, { src: this.tenB.texture, dir: new V2(0, unit / hh) });
-    this.run(this.m.mFlow, this.flow, { ...surf, ten: this.ten.texture, swirl: p.swirl, worldScale: this.scale });
+    this.run(this.m.mFlow, this.flow, {
+      ...surf,
+      ten: this.ten.texture,
+      swirl: p.swirl,
+      worldScale: this.scale,
+      smallPx: 16 * p.size * unit, // half the width of the window that looks for small shapes, in this target's pixels
+    });
     const flow = this.flow.texture,
       ldr = this.ldr.texture;
 
@@ -920,7 +948,7 @@ export class Painter {
     const r = this.r,
       p = this.p,
       s = this.fitPool(Math.max(0.6, p.size), unit),
-      rows = this.rows;
+      rows = this.rows.slice(1);
     if (this.brushDirty) {
       this.run(this.m.mBrush, this.brush, { dry: p.dry, square: p.square });
       this.brushDirty = false;
@@ -928,7 +956,7 @@ export class Painter {
     this.timer?.mark('Update strokes');
     const widthPx = 36 * s * unit,
       lengthPx = 92 * s * p.length * unit,
-      spacing = new V3(...SPACING).multiplyScalar(s * unit),
+      spacing = new THREE.Vector4(...SPACING).multiplyScalar(s * unit),
       coverage = p.coverage;
     const [cur, nxt] = this.state;
     this.set(this.mCount, { ...surf, s0: cur.textures[0], rows, spacing, coverage });

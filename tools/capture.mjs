@@ -7,7 +7,7 @@
 //   node tools/capture.mjs --scenes dancers --size 0.6 --style Knife --width 1280 --height 720
 //
 // Printed for each scene, while the scene and camera move:
-//   slots     share of the stroke pool in use, by layer (broad / medium / fine)
+//   slots     share of the stroke pool in use, by layer (broad / medium / fine / finest)
 //   strokes   how many are alive
 //   layers    how many strokes lie on each pixel, on average
 //   bare      share of the picture where strokes cover less than half, in the last frame and the worst of eight
@@ -128,7 +128,7 @@ async function measure({ scene, style, size, view, width, height }) {
 
     const pool = read(painter.state[0]),
       rows = painter.rows ?? [0, 16, 80, 256],
-      live = [0, 0, 0];
+      live = rows.slice(1).map(() => 0);
     for (let i = 0; i < pool.length / 4; i++)
       if (pool[i * 4 + 3] !== 0) live[rows.findLastIndex((r) => i / 256 >= r)]++;
     out.slots = live.map((n, i) => Math.round((n / (rows[i + 1] - rows[i]) / 256) * 100)).join(' / ') + '%';

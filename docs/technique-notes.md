@@ -18,9 +18,8 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Known weak spots
 
-- Small faces turn to mush at the default brush size.
 - Fast-moving limbs get ragged.
-- Every part of the picture gets the same brush size, near or far, so nothing stands out.
+- Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
 ## Stroke measurements
 
@@ -38,21 +37,36 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - The old pool was already slightly short at size 1. Filling it adds about 30% more paint there, and three times as much at 0.6.
 - Swirl shades each pixel about twice as often as Dabs, because its strokes are longer.
 
+## Brush size by detail
+
+27 December 2026, same tool and settings, brush size 1. "Before" is three brushes with fine strokes on every edge; "after" adds a finest brush for small shapes and thins the medium one in quiet areas.
+
+| Scene | Bare canvas, before / after | Strokes, before / after | Layers, before / after |
+|---|---|---|---|
+| Tabletop | 0.3 / 0.2% | 70,000 / 92,000 | 18.5 / 18.3 |
+| Valley | 0.2 / 0.2% | 80,000 / 105,000 | 19.1 / 19.2 |
+| Ballroom | 0.4 / 0.4% | 77,000 / 99,000 | 18.4 / 18.0 |
+
+- Heads, hands, flower stems and the teapot handle now keep their shape, still and moving. Slide stays at 0.00-0.01.
+- What separates a small shape from an edge is edges in several directions close together. Edge strength alone cannot: it marks every long silhouette and fold too.
+- There are about 30% more strokes, but no more paint on each pixel. Fine strokes now use 10 points instead of 18, so there are fewer points to work out in total. On the M5 laptop, frames got 5-9% faster; see below.
+- A flat picture works too, from colour edges alone, but fewer places count as small shapes (5% of the picture, against 20% for the same view in 3D).
+
 ## Frame time
 
-27 December 2026, from the lab page's speed test. The laptop is a 15-inch MacBook Air (M5) at 1718 x 1222. The desktop has an RTX 4080 and ran at 1914 x 1097, the same number of pixels.
+27 December 2026, from the lab page's speed test. The laptop is a 15-inch MacBook Air (M5) at 1718 x 1222. The desktop has an RTX 4080 and ran at 1914 x 1097, the same number of pixels. "After" is with brush size by detail, above. The desktop has not been timed since, so both its tables are from before.
 
-| Whole frame, ms (frames a second) | M5 laptop | RTX 4080 |
-|---|---|---|
-| Tabletop, Dabs | 11.8 (84) | 2.5 (408) |
-| Valley, Dabs | 11.5 (87) | 2.7 (376) |
-| Ballroom, Dabs | 12.5 (80) | 2.6 (390) |
-| Ballroom, Swirl | 21.1 (47) | 4.4 (229) |
-| Ballroom, Dabs, brush size 0.6 | 19.0 (53) | 4.1 (243) |
-| Ballroom, not painted | 1.9 (526) | 0.5 (1905) |
-| Ballroom, Dabs, no smoothing | 11.4 (88) | 2.5 (404) |
-| Ballroom, Dabs, half coverage | 8.6 (116) | 1.9 (537) |
-| Ballroom, Dabs, half the pixels | 8.8 (114) | 2.0 (513) |
+| Whole frame, ms (frames a second) | M5 before | M5 after | RTX 4080 before |
+|---|---|---|---|
+| Tabletop, Dabs | 11.8 (84) | 11.0 (91) | 2.5 (408) |
+| Valley, Dabs | 11.5 (87) | 10.8 (92) | 2.7 (376) |
+| Ballroom, Dabs | 12.5 (80) | 11.9 (84) | 2.6 (390) |
+| Ballroom, Swirl | 21.1 (47) | 19.4 (52) | 4.4 (229) |
+| Ballroom, Dabs, brush size 0.6 | 19.0 (53) | 17.2 (58) | 4.1 (243) |
+| Ballroom, not painted | 1.9 (526) | 1.9 (530) | 0.5 (1905) |
+| Ballroom, Dabs, no smoothing | 11.4 (88) | 11.3 (89) | 2.5 (404) |
+| Ballroom, Dabs, half coverage | 8.6 (116) | 8.0 (125) | 1.9 (537) |
+| Ballroom, Dabs, half the pixels | 8.8 (114) | 8.3 (120) | 2.0 (513) |
 
 | RTX 4080 by pass, GPU ms | Scene | Surfaces | Flow | Update strokes | Draw strokes | Finish |
 |---|---|---|---|---|---|---|
@@ -63,13 +77,12 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 - Drawing strokes is about two thirds of a Dabs frame and four fifths of a Swirl frame. Nothing else is worth optimising first.
 - Updating strokes takes about 0.1 ms, so moving that to compute shaders would not make frames noticeably faster.
-- The laptop takes four to five times as long as the desktop, so it sets the limit. Swirl and small brushes miss 60 fps (16.7 ms) there.
+- The laptop took four to five times as long as the desktop, so it sets the limit. Swirl (52 fps) and small brushes (58) still miss 60 fps (16.7 ms) there.
 - Halving the pixels saves less than a third on both, so a good part of the cost is per stroke, not per pixel.
 
 ## Ideas, not yet tried
 
-- Finer strokes for faces and small shapes.
-- Fuller layering. Three brush sizes are already drawn broad to fine; choosing where each belongs is still crude.
+- Broader strokes with distance, so the background gives way to the subject.
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.
 
 ## References
