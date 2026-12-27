@@ -68,7 +68,8 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Directions still ease towards the flow, over about 1 s instead of 0.3 s. With no easing the slip is smaller still (0.8° against 1.5° in a close-up test), but strokes then follow the form less well (10.6° off the flow against 7.5°; before, 8.3°).
 - The paint pattern on the dancers is not measurably steadier: in the same close-up, relief carried along with the surface matched 0.18 after 1/6 s, against 0.16 before. Turning off easing, bending, fading or clipping did not change that much either. Fine bristles are 2-3 pixels wide there, so this score is strict.
 - About 14% of the strokes on the dancers are replaced every 1/6 s. Almost all of it comes from the crowding rule: with that off, almost none are.
-- Frame time is not measured yet. The change adds a little work to the surface pass and one matrix product per stroke point.
+- On the walking knight's rigid parts, usual slip went from 2.1° to 0.6°.
+- Frame time, run back to back with the version before: no change on the RTX 4080 (within 2%, both ways). On the M5 laptop, on battery, painted frames took about 1% longer on average; most were within 2%, and the largest rise was Tokyo, 13.0 to 13.6 ms. Ballroom in Dabs went from 11.8 to 12.0 ms and in Swirl from 19.4 to 19.5.
 
 ## Frame time
 
