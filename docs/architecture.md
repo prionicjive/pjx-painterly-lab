@@ -79,4 +79,4 @@ An empty slot tries four random places and starts a stroke at the one that is th
 
 ## The lab page
 
-`src/scenes.ts` has three ordinary scenes: Tabletop (still, small shapes), Valley (depth, instancing) and Ballroom (`dancers`: fast motion, skinning). `src/main.ts` has the controls, file opening and the `window.lab` test handle.
+`src/scenes.ts` has three ordinary scenes: Tabletop (still, small shapes), Valley (depth, instancing) and Ballroom (`dancers`: fast motion, skinning). `src/models.ts` loads the ready-made models in `public/models`, each with its own light and camera, and any `.glb` a visitor opens. `src/main.ts` has the controls, file opening and the `window.lab` test handle.
