@@ -5,6 +5,7 @@
 //   node tools/capture.mjs --out shots/after
 //   node tools/capture.mjs --root ../other-checkout --out shots/before
 //   node tools/capture.mjs --scenes portrait,knight,flowers,chess,tokyo,lantern --out shots/models
+//   node tools/capture.mjs --set variety=0 --out shots/alike
 //   node tools/capture.mjs --scenes dancers --size 0.6 --style Knife --width 1280 --height 720
 //   node tools/capture.mjs --given picture --out shots/picture
 //
@@ -34,6 +35,7 @@ const { values: arg } = parseArgs({
     scenes: { type: 'string', default: 'tabletop,valley,dancers' },
     style: { type: 'string', default: 'Dabs' },
     size: { type: 'string' },
+    set: { type: 'string', default: '' },
     view: { type: 'string', default: 'strokes' },
     given: { type: 'string', default: 'scene' },
     width: { type: 'string', default: '640' },
@@ -62,6 +64,7 @@ async function capture(scene) {
   const result = await page.evaluate(measure, {
     scene,
     style: arg.style,
+    set: Object.fromEntries(arg.set.split(',').filter(Boolean).map((x) => [x.split('=')[0], +x.split('=')[1]])),
     size: arg.size ? +arg.size : null,
     view: arg.view,
     given: arg.given,
@@ -76,7 +79,7 @@ async function capture(scene) {
 }
 
 // Runs in the page.
-async function measure({ scene, style, size, view, given, width, height }) {
+async function measure({ scene, style, size, set, view, given, width, height }) {
   const { lab } = window,
     { renderer, painter, camera, ctl, st, THREE } = lab;
   lab.hold(true);
@@ -87,6 +90,7 @@ async function measure({ scene, style, size, view, given, width, height }) {
   if (lab.pickModel && document.getElementById('model-' + scene)) await lab.pickModel(scene);
   else lab.pickScene(scene);
   if (size) painter.p.size = size;
+  Object.assign(painter.p, set);
   renderer.setSize(width, height, false);
   painter.setSize(width, height);
   camera.aspect = width / height;

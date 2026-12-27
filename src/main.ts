@@ -10,7 +10,7 @@ import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
 
 type SceneName = 'tabletop' | 'valley' | 'dancers';
-type SliderKey = 'size' | 'length' | 'swirl' | 'relief' | 'vary' | 'loose' | 'coverage' | 'repaint';
+type SliderKey = 'size' | 'length' | 'swirl' | 'relief' | 'vary' | 'variety' | 'loose' | 'coverage' | 'repaint';
 type Synced<T extends HTMLElement> = T & { sync(): void };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -32,6 +32,7 @@ const SLIDERS: [SliderKey, string, number, number][] = [
   ['swirl', 'Swirl', 0, 1.5],
   ['relief', 'Thickness', 0, 2],
   ['vary', 'Colour variety', 0, 1.5],
+  ['variety', 'Stroke variety', 0, 1],
   ['loose', 'Loose edges', 0, 24],
   ['coverage', 'Coverage', 0.15, 1.3],
   ['repaint', 'Restlessness', 0, 2],
@@ -223,7 +224,7 @@ function start(): void {
   buttons('model', MODEL_NAMES, onShow, (k) => void pickModel(k));
   const applyStyle = (k: StyleName) => {
     st.style = k;
-    Object.assign(painter.p, STYLES[k], { coverage: 1, repaint: 0 });
+    Object.assign(painter.p, STYLES[k], { coverage: 1, variety: 0.5, repaint: 0 });
     painter.brushDirty = true;
   };
   buttons(
@@ -434,6 +435,7 @@ function start(): void {
             painter.samples = 0;
             painter.setSize(width, height);
           }),
+          one('dancers', 'Dabs', 'no stroke variety', () => (painter.p.variety = 0)),
           one('dancers', 'Dabs', 'half coverage', () => (painter.p.coverage = 0.5)),
           one('dancers', 'Dabs', 'half the pixels', () => painter.setSize(width * Math.SQRT1_2, height * Math.SQRT1_2)),
           ...ready.map(({ k, scene }) =>

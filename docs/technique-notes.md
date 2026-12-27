@@ -145,6 +145,24 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Breaks: wires turn into dashes, small lettering is lost, and stems behind glass break up, because glass is painted as a solid surface with the picture on it.
 - Breaks in motion: the walking knight's legs and sword get ragged, and a rim of bare toned canvas shows where something has just moved away from the background.
 
+## More varied strokes
+
+27 December 2026, Dabs, 480 x 270, same tool and settings as above. "Before" uses four near-identical round-ended shapes, with widths within a quarter of each other in one layer. "After" is `variety` at 0.5, the default: some strokes are flat, dry-dragged or smeared thick, and sizes spread further. Lights get more of the thick paint, darks more of the dragged.
+
+| Scene | Bare canvas, before / after | Layers, before / after | Slide, before / after | Usual slip, before / after |
+|---|---|---|---|---|
+| Tabletop | 0.2 / 0.3% | 18.2 / 17.4 | 0.00 / 0.00 | not measured |
+| Valley | 0.2 / 0.2% | 19.1 / 18.4 | 0.00 / 0.00 | 2.5 / 2.5° |
+| Ballroom | 0.4 / 0.5% | 18.0 / 17.3 | 0.01 / 0.01 | 1.8 / 1.8° |
+| Valley, from the finished picture alone | 0.2 / 0.1% | 19.1 / 18.3 | 0.00 / 0.02 | 1.8 / 1.8° |
+
+- The gain is moderate and clearest on broad plain surfaces, which look less like an even weave.
+- Without holding back where there is detail, a first version at full strength made the scanned face chunkier and the checked floor messier. Square-ended flat strokes read as stamps, so theirs are now rounder and more ragged.
+- A stroke keeps its shape and size for life, so nothing pops from one to another.
+- Bigger strokes must not reach further off their surface than ordinary ones. When they did, pale flecks of the cloth landed on the table.
+- The stroke count is the same.
+- Frame time, first version, M5 laptop, one run each: painted frames took 3-4% longer on average than on `main` (-3% to +8%; Ballroom 12.9 against 12.3 ms, Chess 15.5 against 14.8). In the same run Ballroom took 12.8 ms with `variety` at 0, so the setting itself costs almost nothing. Afterwards, finding a stroke's place on the brush texture moved from every pixel to every stroke, and the colour-edge check for finished pictures is left out when painting scenes. The picture is identical, pixel for pixel. Run again back to back with `main`, frames then took the same time (1% less on average, -3% to +5%; Ballroom 12.5 against 12.4 ms, Swirl 19.6 against 20.1, Chess 15.1 against 14.9).
+
 ## Ideas, not yet tried
 
 - Broader strokes with distance, so the background gives way to the subject.

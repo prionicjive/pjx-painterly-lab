@@ -29,7 +29,7 @@ The pool is a texture 256 slots wide, ping-ponged each frame. `fitPool` gives ea
 |---|---|---|
 | `s0` | World position | Life: 0 empty, 0 to 1 growing or full, below 0 lifting off |
 | `s1` | Colour | Random seed |
-| `s2` | Direction along the surface, in the world | Random |
+| `s2` | Direction along the surface, in the world | Shape and size, as (shape + size) / 4 |
 
 Rows set the brush size, and slots are drawn in row order, so broad strokes always go under fine ones:
 
@@ -52,6 +52,8 @@ Each step, a stroke:
 4. Eases its colour towards what is now under it, and its direction slowly (over about 1 s) towards the flow.
 
 An empty slot tries four random places and starts a stroke at the one that is thinnest.
+
+A new stroke also gets a shape (round, flat, dragged or smeared: the four rows of the `mBrush` texture) and a size, from `make` in `mUpdate`, and keeps both for life. `variety` sets how far they differ. Both even out as `flow.w` goes from 0.9 to 2.2, so shapes with detail are painted as before.
 
 ## Constants that depend on each other
 
