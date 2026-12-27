@@ -7,7 +7,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 ## Current approach
 
 - Reads colour, position, surface direction and motion from each frame.
-- Each stroke remembers a spot in the world and rides with that surface. New ones appear only where coverage thins. There are about 60,000-200,000, depending on the picture and brush.
+- Each stroke remembers a spot in the world and rides and turns with that surface. New ones appear only where coverage thins. There are about 60,000-200,000, depending on the picture and brush.
 - Paint thickness, canvas texture and colour grading are post-processing.
 - Styles: Dabs, Swirl, Knife, Dry.
 
@@ -18,7 +18,8 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Known weak spots
 
-- Fast-moving limbs get ragged.
+- Fast-moving limbs get ragged, and leave a rim of bare canvas behind them.
+- Lines thinner than the finest brush break into dashes, and things seen through glass break up.
 - Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
 ## Stroke measurements
@@ -52,52 +53,96 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - There are about 30% more strokes, but no more paint on each pixel. Fine strokes now use 10 points instead of 18, so there are fewer points to work out in total. On the M5 laptop, frames got 5-9% faster; see below.
 - A flat picture works too, from colour edges alone, but fewer places count as small shapes (5% of the picture, against 20% for the same view in 3D).
 
+## Turning with the surface
+
+27 December 2026. Ballroom, Dabs, camera still, 480 x 270, `slip` from `tools/capture.mjs`: how far strokes on the dancers point from where the surface carried them, after 1/6 s. "Before" keeps a direction on the screen.
+
+| | Before | After |
+|---|---|---|
+| Usual slip | 3.9° | 1.8° |
+| Worst tenth | 14.4° or more | 8.8° or more |
+| Strokes that swapped ends | 5.9% | 0% |
+
+- Swapped ends came from storing the direction as a doubled screen angle, which wraps at vertical.
+- Stills look the same, and coverage, layers and slide did not change (within 0.1%, 0.1 and 0.01).
+- Directions still ease towards the flow, over about 1 s instead of 0.3 s. With no easing the slip is smaller still (0.8° against 1.5° in a close-up test), but strokes then follow the form less well (10.6° off the flow against 7.5°; before, 8.3°).
+- The paint pattern on the dancers is not measurably steadier: in the same close-up, relief carried along with the surface matched 0.18 after 1/6 s, against 0.16 before. Turning off easing, bending, fading or clipping did not change that much either. Fine bristles are 2-3 pixels wide there, so this score is strict.
+- About 14% of the strokes on the dancers are replaced every 1/6 s. Almost all of it comes from the crowding rule: with that off, almost none are.
+- On the walking knight's rigid parts, usual slip went from 2.1° to 0.6°.
+- Frame time, run back to back with the version before: no change on the RTX 4080 (within 2%, both ways). On the M5 laptop, on battery, painted frames took about 1% longer on average; most were within 2%, and the largest rise was Tokyo, 13.0 to 13.6 ms. Ballroom in Dabs went from 11.8 to 12.0 ms and in Swirl from 19.4 to 19.5.
+
 ## Painting from a finished picture
 
-27 December 2026, `tools/capture.mjs --given ...`, Dabs, 480 x 270. The painter is told less and less about the same scene. "Follows" is how closely the paint on a surface matches itself four frames earlier as the camera swings (1 = unchanged). "Slide" is as above.
+27 December 2026, `tools/capture.mjs --given ...`, Dabs, 480 x 270. The painter is told less and less about the same scene. "Follows" is how closely the paint on a surface matches itself four frames earlier as the camera swings (1 = unchanged). "Slide" and "slip" are as above.
 
-| The painter gets | Ballroom, follows / slide | Tabletop, follows / slide | Valley, follows / slide |
-|---|---|---|---|
-| Full scene | 0.48 / 0.01 | 0.56 / 0.00 | 0.54 / 0.00 |
-| Picture, depth and motion | 0.38 / 0.00 | 0.37 / 0.00 | 0.25 / 0.00 |
-| Picture and depth | 0.07 / 0.08 | 0.11 / 0.60 | 0.14 / 0.09 |
-| Picture only | 0.10 / 0.00 | 0.13 / 0.42 | 0.22 / 0.00 |
+| The painter gets | Ballroom, follows / slide | Tabletop, follows / slide | Valley, follows / slide | Ballroom, usual slip / worst tenth |
+|---|---|---|---|---|
+| Full scene | 0.50 / 0.01 | 0.56 / 0.01 | 0.55 / 0.00 | 1.8° / 8.8° |
+| Picture, depth and motion | 0.39 / 0.00 | 0.37 / 0.00 | 0.25 / 0.00 | 2.7° / 10.6° |
+| Picture and depth | 0.06 / 0.11 | 0.11 / 0.58 | 0.13 / 0.07 | 4.9° / 15.6° |
+| Picture only | 0.10 / 0.07 | 0.11 / 0.44 | 0.23 / 0.00 | 6.0° / 18.3° |
 
 - A still looks nearly the same from the picture alone. Colour edges are enough to steer strokes and choose brushes. The canvas stays covered (0.1-0.3% bare).
 - Motion is what is missed. Without it, the painter has to guess motion by comparing pictures, and plain areas (walls, a tabletop, water) give it nothing to compare. The paint there slips.
-- The guess was typically 0.2-0.6 pixels a frame off, and 0.9-1.5 in the worst tenth, where the true motion was typically 0.7-1.1. These scenes are nearly untextured, so they are hard cases for it.
+- The guess was typically 0.2-0.5 pixels a frame off, and 0.8-1.5 in the worst tenth, where the true motion was typically 0.7-1.1. These scenes are nearly untextured, so they are hard cases for it.
 - Depth without motion does not help. A game that hands over motion vectors gets most of the way to the full scene.
+- Strokes turn with their surface only when motion is supplied. Reading the turn from guessed motion made slip worse (7.5° against 6.0°).
 - With low `follows`, slide says little: it only compares two weak matches.
 - A real game works: 190 frames of FreeDoom, painted from its screen alone. The score bar and weapon get painted too, and small text becomes unreadable.
 - Nothing here has been timed on a real GPU yet. The "Test the speed" button on `frames.html` does that.
 
 ## Frame time
 
-27 December 2026, from the lab page's speed test. The laptop is a 15-inch MacBook Air (M5) at 1718 x 1222. The desktop has an RTX 4080 and ran at 1914 x 1097, the same number of pixels. "After" is with brush size by detail, above. The desktop has not been timed since, so both its tables are from before.
+27 December 2026, from the lab page's speed test. The laptop is a 15-inch MacBook Air (M5) at 1718 x 1222. The desktop has an RTX 4080 and ran at 1914 x 1097, the same number of pixels. "After" is with brush size by detail, above. The split by pass is from the "after" run.
 
-| Whole frame, ms (frames a second) | M5 before | M5 after | RTX 4080 before |
-|---|---|---|---|
-| Tabletop, Dabs | 11.8 (84) | 11.0 (91) | 2.5 (408) |
-| Valley, Dabs | 11.5 (87) | 10.8 (92) | 2.7 (376) |
-| Ballroom, Dabs | 12.5 (80) | 11.9 (84) | 2.6 (390) |
-| Ballroom, Swirl | 21.1 (47) | 19.4 (52) | 4.4 (229) |
-| Ballroom, Dabs, brush size 0.6 | 19.0 (53) | 17.2 (58) | 4.1 (243) |
-| Ballroom, not painted | 1.9 (526) | 1.9 (530) | 0.5 (1905) |
-| Ballroom, Dabs, no smoothing | 11.4 (88) | 11.3 (89) | 2.5 (404) |
-| Ballroom, Dabs, half coverage | 8.6 (116) | 8.0 (125) | 1.9 (537) |
-| Ballroom, Dabs, half the pixels | 8.8 (114) | 8.3 (120) | 2.0 (513) |
+| Whole frame, ms (frames a second) | M5 before | M5 after | RTX 4080 before | RTX 4080 after |
+|---|---|---|---|---|
+| Tabletop, Dabs | 11.8 (84) | 11.0 (91) | 2.5 (408) | 2.3 (442) |
+| Valley, Dabs | 11.5 (87) | 10.8 (92) | 2.7 (376) | 2.5 (396) |
+| Ballroom, Dabs | 12.5 (80) | 11.9 (84) | 2.6 (390) | 2.5 (406) |
+| Ballroom, Swirl | 21.1 (47) | 19.4 (52) | 4.4 (229) | 3.9 (260) |
+| Ballroom, Dabs, brush size 0.6 | 19.0 (53) | 17.2 (58) | 4.1 (243) | 3.2 (309) |
+| Ballroom, not painted | 1.9 (526) | 1.9 (530) | 0.5 (1905) | 0.5 (1905) |
+| Ballroom, Dabs, no smoothing | 11.4 (88) | 11.3 (89) | 2.5 (404) | 2.3 (435) |
+| Ballroom, Dabs, half coverage | 8.6 (116) | 8.0 (125) | 1.9 (537) | 1.7 (580) |
+| Ballroom, Dabs, half the pixels | 8.8 (114) | 8.3 (120) | 2.0 (513) | 1.8 (563) |
 
 | RTX 4080 by pass, GPU ms | Scene | Surfaces | Flow | Update strokes | Draw strokes | Finish |
 |---|---|---|---|---|---|---|
-| Tabletop, Dabs | 0.35 | 0.24 | 0.10 | 0.11 | 1.50 | 0.02 |
-| Valley, Dabs | 0.39 | 0.32 | 0.10 | 0.09 | 1.64 | 0.02 |
-| Ballroom, Dabs | 0.33 | 0.26 | 0.12 | 0.11 | 1.60 | 0.03 |
-| Ballroom, Swirl | 0.36 | 0.27 | 0.11 | 0.13 | 3.32 | 0.02 |
+| Tabletop, Dabs | 0.37 | 0.25 | 0.12 | 0.10 | 1.30 | 0.02 |
+| Valley, Dabs | 0.40 | 0.35 | 0.11 | 0.13 | 1.43 | 0.02 |
+| Ballroom, Dabs | 0.35 | 0.26 | 0.12 | 0.12 | 1.43 | 0.02 |
+| Ballroom, Swirl | 0.36 | 0.25 | 0.11 | 0.18 | 2.83 | 0.02 |
+| Portrait, Dabs | 0.26 | 0.11 | 0.10 | 0.10 | 1.18 | 0.02 |
+| Knight, Dabs | 0.27 | 0.17 | 0.09 | 0.09 | 1.24 | 0.02 |
+| Flowers, Dabs | 0.46 | 0.16 | 0.11 | 0.10 | 1.23 | 0.02 |
+| Chess, Dabs | 0.67 | 0.21 | 0.10 | 0.13 | 1.49 | 0.02 |
+| Tokyo, Dabs | 0.40 | 0.32 | 0.09 | 0.12 | 1.43 | 0.02 |
+| Lantern, Dabs | 0.29 | 0.09 | 0.10 | 0.12 | 1.16 | 0.02 |
 
-- Drawing strokes is about two thirds of a Dabs frame and four fifths of a Swirl frame. Nothing else is worth optimising first.
+- Drawing strokes is more than half of a Dabs frame and about three quarters of a Swirl frame. Nothing else is worth optimising first.
 - Updating strokes takes about 0.1 ms, so moving that to compute shaders would not make frames noticeably faster.
-- The laptop took four to five times as long as the desktop, so it sets the limit. Swirl (52 fps) and small brushes (58) still miss 60 fps (16.7 ms) there.
+- Brush size by detail made the desktop faster too: 4-8% in Dabs, 12% in Swirl and 21% with small brushes.
+- The laptop took four to five and a half times as long as the desktop, so it sets the limit. Swirl (51-52 fps) and small brushes (57-58) still miss 60 fps (16.7 ms) there.
 - Halving the pixels saves less than a third on both, so a good part of the cost is per stroke, not per pixel.
+
+## Ready-made models
+
+27 December 2026, `tools/capture.mjs`, Dabs, 480 x 270, brush size 1, scene and camera moving. The models are in `public/models`, with nothing tuned in the painter for them. Frame times are at the sizes given above.
+
+| Model, what it tests | Bare canvas | Strokes | Layers | Slide | M5, ms (fps) | RTX 4080, ms (fps) |
+|---|---|---|---|---|---|---|
+| Portrait: a scanned face, one strong side light | 0.2% | 69,000 | 17.2 | 0.00 | 9.0 (111) | 1.8 (541) |
+| Knight: a cartoon face, walking | 0.5% | 78,000 | 16.6 | 0.00 | 9.6 (104) | 2.1 (479) |
+| Flowers: thin stems, cut-out leaves, glass, light from behind | 0.1% | 85,000 | 17.0 | 0.00 | 10.8 (92) | 2.1 (471) |
+| Chess: many small shiny shapes, low sun | 0.0% | 100,000 | 18.6 | 0.00 | 14.5 (69) | 2.7 (369) |
+| Tokyo: dense street, lettering, wires | 0.1% | 95,000 | 17.2 | 0.03 | 12.9 (78) | 2.5 (394) |
+| Lantern: night, one lamp | 0.2% | 65,000 | 16.4 | 0.02 | 8.5 (118) | 1.8 (548) |
+
+- All six pass 60 fps in Dabs on both machines. Chess is the slowest. On the desktop its extra time is mostly in drawing the ordinary scene (0.67 ms, against 0.35 for Ballroom), not in painting. Its glass pawns are a likely cause, because three.js draws the solid objects a second time for see-through materials.
+- Holds up: the face stays recognisable, with eyelids, nose, lips and the shadow edge intact. The knight's eyes, the chess pieces and the night scene read clearly too. The scanned face has closed eyes, so a realistic open eye is still untested.
+- Breaks: wires turn into dashes, small lettering is lost, and stems behind glass break up, because glass is painted as a solid surface with the picture on it.
+- Breaks in motion: the walking knight's legs and sword get ragged, and a rim of bare toned canvas shows where something has just moved away from the background.
 
 ## Ideas, not yet tried
 

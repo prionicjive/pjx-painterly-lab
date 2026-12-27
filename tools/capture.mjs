@@ -4,6 +4,7 @@
 //
 //   node tools/capture.mjs --out shots/after
 //   node tools/capture.mjs --root ../other-checkout --out shots/before
+//   node tools/capture.mjs --scenes portrait,knight,flowers,chess,tokyo,lantern --out shots/models
 //   node tools/capture.mjs --scenes dancers --size 0.6 --style Knife --width 1280 --height 720
 //   node tools/capture.mjs --given picture --out shots/picture
 //
@@ -18,6 +19,8 @@
 //   slide     0 = paint texture moves with the surface, 1 = it stays put on the screen
 //   follows   how closely the paint on a surface matches itself four frames earlier, 1 = unchanged
 //   motion    with `--given picture` or `depth`: how far the motion found is from the truth, in pixels
+//   slip      how far strokes on moving, rigid parts point from where the surface carried them, in degrees after 1/6 s:
+//             the median, the worst tenth, and the share that swapped ends. The camera is still. Ballroom shows it best.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -80,7 +83,9 @@ async function measure({ scene, style, size, view, given, width, height }) {
   await new Promise((r) => setTimeout(r, 200)); // let the page's own resize settle first
   st.view = view;
   document.getElementById('style-' + style).click();
-  lab.pickScene(scene);
+  // An older checkout has no ready-made models.
+  if (lab.pickModel && document.getElementById('model-' + scene)) await lab.pickModel(scene);
+  else lab.pickScene(scene);
   if (size) painter.p.size = size;
   renderer.setSize(width, height, false);
   painter.setSize(width, height);
@@ -233,6 +238,91 @@ async function measure({ scene, style, size, view, given, width, height }) {
     screen = Math.max(0, corr[2] / Math.sqrt(corr[3] * bb));
   out.slide = +(screen / (screen + surface)).toFixed(2);
   out.follows = +surface.toFixed(2);
+
+  // Slip: let the scene move under a still camera, and see whether each stroke turned as its surface did.
+  if (view === 'strokes') {
+    st.play = true;
+    lab.run(5, 1 / 30);
+    const VP = snapshot().VP,
+      { w, h } = painter,
+      vec = (a, i) => new THREE.Vector3(a[i], a[i + 1], a[i + 2]);
+    const OWN = camera.projectionMatrix.clone();
+    OWN.elements[0] /= 1.07;
+    OWN.elements[5] /= 1.07;
+    const look = () => {
+      const poses = new Map();
+      lab.cur.scene.traverse((o) => {
+        if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh) poses.set(painter.ids.get(o), o.matrixWorld.clone());
+      });
+      const [life, seed, dir] = [0, 1, 2].map((k) => read(painter.state[0], k));
+      const pos = read(painter.gRT),
+        own = life.slice();
+      // With `--given`, strokes live in the camera's own space. Put each at the true point it covers.
+      if (blinkers)
+        for (let i = 0; i < life.length; i += 4) {
+          const q = vec(own, i).applyMatrix4(OWN),
+            x = Math.floor((q.x * 0.5 + 0.5) * w),
+            y = Math.floor((q.y * 0.5 + 0.5) * h);
+          if (x >= 0 && y >= 0 && x < w && y < h) life.set(pos.subarray((y * w + x) * 4, (y * w + x) * 4 + 3), i);
+        }
+      return { poses, life, own, seed, dir, pos, nor: read(painter.gRT, 1) };
+    };
+    // The surface seen where P is drawn, if P lies on it.
+    const under = (seen, P) => {
+      const q = P.clone().applyMatrix4(VP),
+        x = Math.floor((q.x * 0.5 + 0.5) * w),
+        y = Math.floor((q.y * 0.5 + 0.5) * h),
+        i = (y * w + x) * 4;
+      if (x < 0 || y < 0 || x >= w || y >= h || vec(seen.pos, i).distanceTo(P) > P.distanceTo(camera.position) * 0.005)
+        return null;
+      return { id: seen.pos[i + 3], N: vec(seen.nor, i) };
+    };
+    const onScreen = (P, T, M = VP) => {
+      const p = new THREE.Vector4(...P, 1).applyMatrix4(M),
+        t = new THREE.Vector4(...T, 0).applyMatrix4(M);
+      return Math.atan2((t.y - (p.y / p.w) * t.w) * h, (t.x - (p.x / p.w) * t.w) * w);
+    };
+    // Versions before strokes turned with their surface keep a doubled screen angle instead of a world direction.
+    const world = !blinkers && painter.m.mUpdate.fragmentShader.includes('vec3 along('),
+      angle = (s, i) =>
+        blinkers ? onScreen(vec(s.own, i), vec(s.dir, i), OWN) : Math.atan2(s.dir[i + 1], s.dir[i]) / 2,
+      right = new THREE.Vector3(),
+      up = new THREE.Vector3();
+    camera.matrixWorld.extractBasis(right, up, new THREE.Vector3());
+    const heading = (s, i, P, N) => {
+      if (world) return vec(s.dir, i);
+      const t = right
+          .clone()
+          .multiplyScalar(Math.cos(angle(s, i)))
+          .addScaledVector(up, Math.sin(angle(s, i))),
+        eye = camera.position.clone().sub(P).normalize();
+      return t.addScaledVector(eye, -t.dot(N) / Math.max(eye.dot(N), 0.05));
+    };
+    const from = look();
+    lab.run(5, 1 / 30);
+    const to = look(),
+      off = [];
+    let swapped = 0;
+    for (let i = 0; i < from.life.length; i += 4) {
+      if (from.life[i + 3] < 1 || to.life[i + 3] <= 0 || from.seed[i + 3] !== to.seed[i + 3]) continue;
+      const P = vec(from.life, i),
+        was = under(from, P);
+      if (!was || !from.poses.has(was.id)) continue;
+      const moved = to.poses.get(was.id).clone().multiply(from.poses.get(was.id).clone().invert());
+      if (!moved.elements.some((x, k) => Math.abs(x - (k % 5 ? 0 : 1)) > 1e-4)) continue;
+      const Q = P.clone().applyMatrix4(moved);
+      if (under(to, Q)?.id !== was.id) continue;
+      const R = vec(to.life, i),
+        want = onScreen(Q, heading(from, i, P, was.N).transformDirection(moved)),
+        got = world ? onScreen(R, vec(to.dir, i)) : angle(to, i),
+        d = Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want)));
+      if (d > Math.PI / 2) swapped++;
+      off.push((Math.min(d, Math.PI - d) * 180) / Math.PI);
+    }
+    off.sort((x, y) => x - y);
+    if (off.length)
+      out.slip = `${off[off.length >> 1].toFixed(1)} worst tenth ${off[Math.floor(off.length * 0.9)].toFixed(1)} swapped ${((swapped / off.length) * 100).toFixed(1)}%`;
+  }
   return out;
 }
 

@@ -8,7 +8,7 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 |---|---|---|---|
 | 1 | Scene | full, half-float, 4x MSAA | The ordinary lit picture |
 | 2 | `mResolve` | full, 8-bit, mipmapped | Tone-mapped colour (`ldr`). `view: 'scene'` stops here |
-| 3 | `gmat` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal, world motion. Draws the scene's geometry a second time |
+| 3 | `gmat` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal, world motion + spin. Draws the scene's geometry a second time |
 | 4 | `mTensor`, `mBlur` x 2 | half | Edges found in colour, normals and depth, smoothed |
 | 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), which brush belongs here (`w`, 0 to 3) |
 | 6 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
@@ -29,7 +29,7 @@ The pool is a texture 256 slots wide, ping-ponged each frame. `fitPool` gives ea
 |---|---|---|
 | `s0` | World position | Life: 0 empty, 0 to 1 growing or full, below 0 lifting off |
 | `s1` | Colour | Random seed |
-| `s2` | `xy` direction (screen space, doubled angle), `z` random | Random; below 0.5 flips the stroke |
+| `s2` | Direction along the surface, in the world | Random |
 
 Rows set the brush size, and slots are drawn in row order, so broad strokes always go under fine ones:
 
@@ -48,7 +48,8 @@ Each step, a stroke:
 
 1. Finds its surface again using the motion target, and moves with it.
 2. Dries off if the surface is hidden or lost, or if its cell is overcrowded.
-3. Eases its colour and direction towards what is now under it.
+3. Turns with its surface: its direction is laid flat on the new normal, then turned by the spin, which is how far the surface rotated about its normal since the last frame. The surface pass gets the spin from how motion varies across each triangle, so it works for rigid and skinned meshes with no extra memory.
+4. Eases its colour towards what is now under it, and its direction slowly (over about 1 s) towards the flow.
 
 An empty slot tries four random places and starts a stroke at the one that is thinnest.
 
@@ -76,7 +77,7 @@ An empty slot tries four random places and starts a stroke at the one that is th
 `Painter.render()` turns a scene into a `Frame` (picture, position, normal, motion) and calls `paintFrame()`. `FrameReader` (`src/frame-reader.ts`) makes a `Frame` from a picture alone, so the painter can work on a game window or a video:
 
 1. **Motion.** Each picture is compared with the last, coarse to fine, at up to about 300 pixels high. `MATCH` finds each pixel's move and how firmly the picture fixes it. `SPREAD` lets neighbours of similar colour settle on one, so an edge's missing direction is filled in by other edges. A supplied motion texture skips this.
-2. **Place.** `LIFT` puts the picture on a flat sheet one unit from the camera, or at its true distance if depth is supplied. Positions are in the camera's own space, so camera movement is just more motion.
+2. **Place.** `LIFT` puts the picture on a flat sheet one unit from the camera, or at its true distance if depth is supplied. Positions are in the camera's own space, so camera movement is just more motion. The spin comes from how supplied motion varies between neighbouring pixels, and is zero when the motion was guessed.
 3. **Edges.** There are no object ids, so `byColour` makes strokes stop where the picture's colour changes.
 
 There is no sky: everything has id 1. The slow flow in quiet areas is fixed to the screen here, not the world.
@@ -90,4 +91,4 @@ There is no sky: everything has id 1. The slow flow in quiet areas is fixed to t
 
 ## The lab page
 
-`src/scenes.ts` has three ordinary scenes: Tabletop (still, small shapes), Valley (depth, instancing) and Ballroom (`dancers`: fast motion, skinning). `src/main.ts` has the controls, file opening and the `window.lab` test handle.
+`src/scenes.ts` has three ordinary scenes: Tabletop (still, small shapes), Valley (depth, instancing) and Ballroom (`dancers`: fast motion, skinning). `src/models.ts` loads the ready-made models in `public/models`, each with its own light and camera, and any `.glb` a visitor opens. `src/main.ts` has the controls, file opening and the `window.lab` test handle.

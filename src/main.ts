@@ -1,10 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { Painter, STYLES, type StyleName, type View } from './painter';
 import { dancers, tabletop, valley, type LabScene } from './scenes';
+import { CREDITS, MODEL_NAMES, Models, type ModelName } from './models';
 import { GpuTimer } from './gpu-timer';
 import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
@@ -36,7 +34,7 @@ const SLIDERS: [SliderKey, string, number, number][] = [
   ['coverage', 'Coverage', 0.15, 1.3],
   ['repaint', 'Restlessness', 0, 2],
 ];
-const st: { view: View; scene: SceneName | ''; style: StyleName; split: number; drift: boolean; play: boolean } = {
+const st: { view: View; scene: SceneName | ModelName | ''; style: StyleName; split: number; drift: boolean; play: boolean } = {
   view: 'strokes',
   scene: 'tabletop',
   style: 'Dabs',
@@ -62,7 +60,7 @@ function start(): void {
   ctl.enableDamping = true;
   ctl.maxPolarAngle = 1.62;
   let cur: LabScene,
-    room: THREE.Texture | undefined,
+    asked = 0, // counts requests, so that a slow download cannot replace a later choice
     time = 0,
     spin = 1,
     az0 = 0;
@@ -81,88 +79,36 @@ function start(): void {
     painter.repaint();
     say('');
   }
+  const models = new Models(renderer);
+  async function pickModel(k: ModelName) {
+    const mine = ++asked;
+    say('Loading ' + MODEL_NAMES[k] + '…');
+    try {
+      const d = await models.load(k);
+      if (mine !== asked) return;
+      st.scene = k;
+      show(d);
+      sync();
+    } catch (e) {
+      if (mine === asked) say(`Could not load ${MODEL_NAMES[k]}. (${(e as Error).message})`);
+    }
+  }
   function pickScene(k: SceneName) {
+    asked++;
     st.scene = k;
     show(SCENES[k]());
     sync();
   }
-  function wrap(root: THREE.Object3D, clips: THREE.AnimationClip[]): LabScene {
-    // put any object in a plain lit room, scaled to a known size
-    const s = new THREE.Scene();
-    s.background = new THREE.Color(0x9fb2bd);
-    room ||= new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-    s.environment = room;
-    s.environmentIntensity = 0.55;
-    root.updateMatrixWorld(true);
-    let b = new THREE.Box3().setFromObject(root, true);
-    const z = b.getSize(new THREE.Vector3()),
-      k = 4 / Math.max(z.x, z.y, z.z),
-      g = new THREE.Group();
-    g.add(root);
-    g.scale.setScalar(k);
-    g.updateMatrixWorld(true);
-    b = new THREE.Box3().setFromObject(g, true);
-    const c = b.getCenter(new THREE.Vector3());
-    g.position.set(-c.x, -b.min.y, -c.z);
-    s.add(g);
-    const h = b.max.y - b.min.y;
-    root.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        o.castShadow = o.receiveShadow = true;
-        if (o instanceof THREE.SkinnedMesh) o.frustumCulled = false;
-      }
-    });
-    s.add(new THREE.HemisphereLight(0xcfe2f5, 0x7a6048, 0.9));
-    const l = new THREE.DirectionalLight(0xffe6bf, 3.4);
-    l.position.set(-4, 7, 5);
-    l.castShadow = true;
-    l.shadow.mapSize.set(2048, 2048);
-    Object.assign(l.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5, far: 25 });
-    l.shadow.normalBias = 0.03;
-    s.add(l);
-    const f = new THREE.Mesh(
-      new THREE.CircleGeometry(30, 64).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xa98a68, roughness: 0.95 }),
-    );
-    f.position.y = -0.01;
-    f.receiveShadow = true;
-    s.add(f);
-    const mix = clips.length ? new THREE.AnimationMixer(root) : null;
-    if (mix) mix.clipAction(clips[Math.min(1, clips.length - 1)]).play();
-    return {
-      scene: s,
-      eye: [2.6, h * 0.75 + 1.1, 5.4],
-      at: [0, h * 0.48, 0],
-      swing: 0,
-      scale: 6,
-      tick(t) {
-        mix?.setTime(t);
-      },
-    };
-  }
-  const glb = (buf: ArrayBuffer) =>
-    new Promise<LabScene>((ok, no) => {
-      const L = new GLTFLoader();
-      L.setMeshoptDecoder(MeshoptDecoder);
-      L.register((p) => {
-        p.textureLoader = new THREE.TextureLoader(p.options.manager);
-        return { name: 'img-textures' };
-      });
-      /* <img> loading: some hosts block fetch() on blobs */ L.parse(
-        buf,
-        '',
-        (g) => ok(wrap(g.scene, g.animations)),
-        no,
-      );
-    });
   async function open(file?: File) {
     if (!file) return;
+    const mine = ++asked;
     say('Opening ' + file.name + '…');
     try {
       if (/^image\//.test(file.type)) {
         const u = URL.createObjectURL(file),
           t = await new THREE.TextureLoader().loadAsync(u);
         URL.revokeObjectURL(u);
+        if (mine !== asked) return;
         t.colorSpace = THREE.SRGBColorSpace;
         const a = (t.image as HTMLImageElement).width / (t.image as HTMLImageElement).height,
           s = new THREE.Scene();
@@ -176,10 +122,15 @@ function start(): void {
           scale: 6,
           tick() {},
         });
-      } else show(await glb(await file.arrayBuffer()));
+      } else {
+        const d = await models.open(await file.arrayBuffer());
+        if (mine !== asked) return;
+        show(d);
+      }
       st.scene = '';
       sync();
     } catch (e) {
+      if (mine !== asked) return;
       say(
         'Could not open that file. Use a self-contained .glb without Draco compression, or a picture. (' +
           (e as Error).message +
@@ -224,6 +175,12 @@ function start(): void {
     },
   );
   buttons('scene', NAMES, () => st.scene, pickScene);
+  buttons(
+    'model',
+    MODEL_NAMES,
+    () => st.scene,
+    (k) => void pickModel(k),
+  );
   const applyStyle = (k: StyleName) => {
     st.style = k;
     Object.assign(painter.p, STYLES[k], { coverage: 1, repaint: 0 });
@@ -293,6 +250,7 @@ function start(): void {
     synced.forEach((x) => x.sync());
     $('drift').setAttribute('aria-pressed', String(st.drift));
     $('play').setAttribute('aria-pressed', String(st.play));
+    $('credit').textContent = CREDITS[st.scene as ModelName] ?? '';
     const c = st.view === 'compare';
     bar.hidden = $('tagL').hidden = $('tagR').hidden = !c;
   }
@@ -346,8 +304,8 @@ function start(): void {
       out = $('timings'),
       gl = renderer.getContext(),
       pixel = new Uint8Array(4);
-    const one = (scene: SceneName, style: StyleName, name = '', change = () => {}): SpeedCase => ({
-      name: `${NAMES[scene]}, ${style}${name && ', ' + name}`,
+    const timed = (title: string, start: () => void, style: StyleName, name = '', change = () => {}): SpeedCase => ({
+      name: `${title}, ${style}${name && ', ' + name}`,
       split: !name,
       setup() {
         st.view = 'strokes';
@@ -355,12 +313,20 @@ function start(): void {
         painter.setSize(width, height);
         applyStyle(style);
         change();
-        pickScene(scene);
+        start();
       },
     });
+    const one = (scene: SceneName, style: StyleName, name?: string, change?: () => void) =>
+      timed(NAMES[scene], () => pickScene(scene), style, name, change);
     button.disabled = manual = true;
     st.play = st.drift = true;
+    asked++; // a model still downloading must not appear halfway through
     try {
+      // Fetch every model first, so that the network is not part of any timing.
+      out.textContent = 'Loading the models…';
+      const ready = await Promise.all(
+        (Object.keys(MODEL_NAMES) as ModelName[]).map(async (k) => ({ k, scene: await models.load(k) })),
+      );
       const tables = await speedTest(
         [
           one('tabletop', 'Dabs'),
@@ -377,6 +343,16 @@ function start(): void {
           one('dancers', 'Dabs', 'half coverage', () => (painter.p.coverage = 0.5)),
           one('dancers', 'Dabs', 'half the pixels', () =>
             painter.setSize(width * Math.SQRT1_2, height * Math.SQRT1_2),
+          ),
+          ...ready.map(({ k, scene }) =>
+            timed(
+              MODEL_NAMES[k],
+              () => {
+                st.scene = k;
+                show(scene);
+              },
+              'Dabs',
+            ),
           ),
           one('dancers', 'Dabs', 'again, to check for heat'),
         ],
@@ -437,8 +413,9 @@ function start(): void {
         size,
         tick,
         pickScene,
+        pickModel,
         sync,
-        glb,
+        models,
         show,
         hold: (v: boolean) => {
           manual = v;

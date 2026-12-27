@@ -74,14 +74,21 @@ vec2 moved(){if(still)return vec2(0.);if(hasMotion)return textureLod(move,uv,0.)
  vec2 n=vec2(textureSize(move,0)),b=floor(uv*n-.5)+.5,d=vec2(0.);vec3 c=textureLod(now,uv,1.).rgb;float W=0.;
  for(int i=0;i<4;i++){vec2 q=(b+vec2(i&1,i>>1))/n,f=1.-abs(uv*n-q*n);vec3 e=textureLod(now,q,lod).rgb-c;   // keep a mover's motion off what is behind it
   float w=(f.x*f.y+.01)*exp(-dot(e,e)*160.)+1e-6;d+=w*textureLod(move,q,0.).xy;W+=w;}return d/W;}
-void main(){vec2 q=uv-moved()/res;
- if(!hasDepth){vec3 P=at(uv,1.);o0=vec4(P,1.);o1=vec4(0.,0.,1.,1.);o2=vec4(P-at(q,1.),1.);return;}
+// How far the picture turned here, in radians: half the curl of the motion. Where a neighbour moves too differently to
+// be the same thing turning, it is another object and says nothing. Guessed motion is too rough: using it made strokes
+// slip more, not less.
+float turned(vec2 m){if(still||!hasMotion)return 0.;float r=2.,s=0.,n=0.;
+ for(int i=0;i<4;i++){vec2 o=i==0?vec2(r,0.):i==1?vec2(-r,0.):i==2?vec2(0.,r):vec2(0.,-r);vec2 d=textureLod(move,uv+o/res,0.).xy-m;
+  if(length(d)<.35*r){s+=(o.x*d.y-o.y*d.x)/(r*r);n++;}}
+ return n<3.?0.:s/n;}
+void main(){vec2 m=moved(),q=uv-m/res;float spin=turned(m);
+ if(!hasDepth){vec3 P=at(uv,1.);o0=vec4(P,1.);o1=vec4(0.,0.,1.,1.);o2=vec4(P-at(q,1.),spin);return;}
  float z=zAt(depth,uv),z0=still?z:zAt(depthWas,q);if(abs(z0-z)>.08*z)z0=z;            // the last frame shows something else there
  vec3 P=at(uv,z);vec2 e=1./res;
  vec2 l=uv-vec2(e.x,0.),r=uv+vec2(e.x,0.),d=uv-vec2(0.,e.y),u=uv+vec2(0.,e.y);
  float zl=zAt(depth,l),zr=zAt(depth,r),zd=zAt(depth,d),zu=zAt(depth,u);                  // the nearer neighbour is on the same surface
  vec3 X=abs(zl-z)<abs(zr-z)?P-at(l,zl):at(r,zr)-P,Y=abs(zd-z)<abs(zu-z)?P-at(d,zd):at(u,zu)-P,n=normalize(cross(X,Y));
- if(dot(n,P)>0.)n=-n;o0=vec4(P,1.);o1=vec4(n,1.);o2=vec4(P-at(q,z0),1.);}`;
+ if(dot(n,P)>0.)n=-n;o0=vec4(P,1.);o1=vec4(n,1.);o2=vec4(P-at(q,z0),spin);}`;
 
 const TAKE = `uniform sampler2D src;uniform bool margin;
 void main(){vec2 q=margin?uv:(uv-.5)*float(${OVER})+.5;q=1.-abs(1.-abs(q));o0=vec4(texture(src,q).rgb,1.);}`;
@@ -249,6 +256,8 @@ export class FrameReader {
         FAR,
       ),
       eye: new THREE.Vector3(),
+      right: new THREE.Vector3(1, 0, 0),
+      up: new THREE.Vector3(0, 1, 0),
       far: FAR,
       pixel: (2 * tan) / h,
       scale: c.depth ? 6 : 1,

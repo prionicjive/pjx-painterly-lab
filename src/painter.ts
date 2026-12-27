@@ -5,7 +5,7 @@
 // Every modern engine already has these (motion vectors + depth give the last one).
 //
 // Route "strokes": a pool of brushstrokes lives on the GPU, sized to the picture and brush. Each remembers a WORLD position, a
-//   colour and a direction. It rides its surface; when hidden it dries off; where the canvas
+//   colour and a direction along its surface. It rides and turns with that surface; when hidden it dries off; where the canvas
 //   thins out, new ones are laid down. Nothing is ever re-scattered.
 // Route "post": anisotropic Kuwahara filter + bristle texture dragged along the same flow field.
 // Both end in the same finishing pass (paint relief, canvas, colour grade).
@@ -51,13 +51,17 @@ export interface PaintSettings extends BrushStyle {
 export interface Frame {
   /** The finished picture: display colours, mipmapped, `OVER` times the visible size on each side. */
   picture: THREE.Texture;
-  /** For each pixel, the point it shows (`w`: object id, 0 = sky), the way its surface faces, and its move since last frame. */
+  /** For each pixel, the point it shows (`w`: object id, 0 = sky), the way its surface faces, and its move since last frame. `motion.w` is how far
+   *  it turned about its normal, in radians. */
   position: THREE.Texture;
   normal: THREE.Texture;
   motion: THREE.Texture;
   /** From those points to the screen, and the camera's place among them. */
   viewProjection: THREE.Matrix4;
   eye: THREE.Vector3;
+  /** The camera's right and up, among the same points. */
+  right: THREE.Vector3;
+  up: THREE.Vector3;
   far: number;
   /** World size of a pixel at distance 1. */
   pixel: number;
@@ -97,10 +101,10 @@ const SURF = `
 uniform sampler2D gPos,gNor,gDis; uniform mat4 VP,IVP; uniform vec3 cam; uniform float skyR,pxW; uniform vec2 res;
 vec3 proj(vec3 P){vec4 c=VP*vec4(P,1.);return vec3(c.xy/max(c.w,1e-5)*.5+.5,c.w);}
 vec3 skyP(vec2 uv){vec4 a=IVP*vec4(uv*2.-1.,1.,1.);return cam+normalize(a.xyz/a.w-cam)*skyR;}
-struct S{vec3 P;vec3 N;vec3 D;float id;};
+struct S{vec3 P;vec3 N;vec3 D;float id;float spin;};   // spin: how far it turned about N since the last frame, radians
 S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec4 a=texelFetch(gPos,p,0);S s;s.id=a.w;
- if(a.w<.5){s.P=skyP(uv);s.N=normalize(cam-s.P);s.D=vec3(0.);}
- else{s.P=a.xyz;s.N=texelFetch(gNor,p,0).xyz;s.D=texelFetch(gDis,p,0).xyz;}return s;}
+ if(a.w<.5){s.P=skyP(uv);s.N=normalize(cam-s.P);s.D=vec3(0.);s.spin=0.;}
+ else{s.P=a.xyz;s.N=texelFetch(gNor,p,0).xyz;vec4 d=texelFetch(gDis,p,0);s.D=d.xyz;s.spin=d.w;}return s;}
 `;
 const CELL = `
 uniform vec4 spacing; uniform float coverage;
@@ -240,7 +244,11 @@ void main(){
     fragmentShader: `layout(location=0) out vec4 o0; layout(location=1) out vec4 o1; layout(location=2) out vec4 o2;
 in vec3 vW,vD,vN; in vec2 vU; uniform float uId,uAlpha; uniform int uSide; uniform sampler2D uMap;
 void main(){ if((uSide==0&&!gl_FrontFacing)||(uSide==1&&gl_FrontFacing))discard; if(uAlpha>0.&&texture(uMap,vU).a<uAlpha)discard;
- vec3 n=normalize(vN+1e-9); if(dot(n,cameraPosition-vW)<0.)n=-n; o0=vec4(vW,uId); o1=vec4(n,1.); o2=vec4(vD,1.); }`,
+ vec3 n=normalize(vN+1e-9); if(dot(n,cameraPosition-vW)<0.)n=-n;
+ // Half the curl of the motion along the surface is how far it turned about its normal. Both slopes come from this
+ // triangle alone, so they hold at edges and for bending skin.
+ vec3 ex=dFdx(vW),ey=dFdy(vW),g=cross(ex,ey);float turn=.5*(dot(dFdx(vD),ey)-dot(dFdy(vD),ex))/max(length(g),1e-20)*(dot(g,n)<0.?-1.:1.);
+ o0=vec4(vW,uId); o1=vec4(n,1.); o2=vec4(vD,asin(clamp(turn,-1.,1.))); }`,
   });
 
   const mResolve = pass(
@@ -295,29 +303,33 @@ void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(t
     SURF +
       CELL +
       LAYER +
-      `uniform sampler2D s0,s1,s2,ldr,flow,cnt;uniform float dt,frame,since,repaint,widthPx;uniform bool wipe;
+      `uniform sampler2D s0,s1,s2,ldr,flow,cnt;uniform float dt,frame,since,repaint,widthPx;uniform bool wipe;uniform vec3 right,up;
+// The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
+vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;float t=.5*atan(d.y,d.x);vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
+ return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
 float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);return 4.*coverage*k;}
 vec3 pick(vec2 uv,int L){return textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;}
 void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
  vec4 a=texelFetch(s0,ij,0),b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);float life=wipe?0.:a.w;
  vec4 rnd=rnd4(ij,frame,0);
- if(life!=0.){vec3 P=a.xyz;bool ok=false;vec2 q=proj(P).xy;S s=surf(q);
+ if(life!=0.){vec3 P=a.xyz;bool ok=false;vec2 q=proj(P).xy;S s=surf(q),now=s;
   if(distance(P,cam)>skyR*.8){ok=s.id<.5;P=cam+normalize(P-cam)*skyR;q=proj(P).xy;}
   else{float w=proj(P).z,tol=pxW*w*4./max(.2,dot(s.N,normalize(cam-s.P)));
    float e0=s.id<.5?1e9:distance(s.P-s.D,P)+length(s.D)*.01;vec3 D=s.D;     // e0: still under the same pixel?
    vec2 q1=q;S s1=s;for(int i=0;i<3;i++){q1=proj(P+D).xy;s1=surf(q1);D=s1.D;}
    float e1=s1.id<.5?1e9:distance(s1.P-s1.D,P);
    if(e0<=e1){D=s.D;s1=s;e1=e0;}
-   if(e1<tol){ok=true;P+=D;if(dot(D,D)>0.)P-=s1.N*dot(P-s1.P,s1.N);}
+   if(e1<tol){ok=true;now=s1;P+=D;if(dot(D,D)>0.)P-=s1.N*dot(P-s1.P,s1.N);}
    vec3 r=proj(P);q=r.xy;if(r.z<=0.)q=vec2(-9.);}
   if(any(lessThan(q,vec2(-.03)))||any(greaterThan(q,vec2(1.03))))life=0.;
   else if(life<0.)life=min(0.,life+dt*3.);
   else{life=ok?min(1.,life+dt*(since<2.5?3.:9.)):life-dt*7.;if(life<=0.)life=0.;
    vec2 qc=clamp(q,0.,1.);
    if(ok){vec3 t=pick(qc,L);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+22.*distance(b.rgb,t))));
-  vec2 d=textureLod(flow,qc,0.).xy;c.xy=normalize(mix(c.xy,d,1.-exp(-dt*3.5))+1e-6);
-  float n=texelFetch(cnt,cellTexel(qc,L),0).r,T=want(qc,L);
-  if(n>T*1.6+min(T,1.)&&rnd.x<(n-T*1.6)/n*dt*3.)life=-1.;
+  vec3 T=c.xyz-now.N*dot(c.xyz,now.N);T=normalize(T+1e-6);T=T*cos(now.spin)+cross(now.N,T)*sin(now.spin);   // turn with the surface
+  vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;c.xyz=normalize(mix(T,F,1.-exp(-dt))+1e-6);   // and settle slowly into the flow
+  float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);
+  if(n>full*1.6+min(full,1.)&&rnd.x<(n-full*1.6)/n*dt*3.)life=-1.;
   if(rnd.y<repaint*dt)life=-1.;}}
   a=vec4(P,life);
  }else{a=vec4(0.);
@@ -325,7 +337,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.;
    for(int i=0;i<4;i++){vec2 u=rnd4(ij,frame,i+1).xy;float T=want(u,L),n=texelFetch(cnt,cellTexel(u,L),0).r;
   float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
-   if(need>.12){S s=surf(best);a=vec4(s.P,.01);b=vec4(pick(best,L),rnd.x);c=vec4(textureLod(flow,best,0.).xy,rnd.w,rnd.y);}}
+   if(need>.12){S s=surf(best);a=vec4(s.P,.01);b=vec4(pick(best,L),rnd.x);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),rnd.w);}}
  }
  o0=a;o1=b;o2=c;}`,
     {
@@ -344,6 +356,8 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       since: 0,
       repaint: 0,
       widthPx: 1,
+      right: new V3(),
+      up: new V3(),
       wipe: true,
     },
     3,
@@ -519,16 +533,17 @@ out vec2 vT;flat out vec3 vC,vP,vN;flat out vec4 vR;flat out float vId,vLife,vHa
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
 void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N}+(position.z>.5?rows.y:0));vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
  vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);if(q.z<=0.)return;
- float k=SIZES[L];vec4 r=h42(vec2(b.w*913.,c.z*719.));
+ vec4 T=VP*vec4(c.xyz,0.);vec2 t=(T.xy-(q.xy*2.-1.)*T.w)*res;t=dot(t,t)>1e-12?normalize(t):vec2(1.,0.);   // its direction, as seen from here
+ float k=SIZES[L];vec4 r=h42(vec2(b.w*913.,c.w*719.));
  float W=widthPx*k*(.75+.5*r.x)*.5,Ln=lengthPx*k*(.7+.6*r.y)*.5;Ln=max(Ln,W*1.1);
- vec2 p=q.xy*res,t=dirOf(c.xy);float an=(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
- if(c.w<.5)t=-t;float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
+ vec2 p=q.xy*res;float an=(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
+ float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
  for(int i=0;i<4;i++){float s=min(h,left);if(s<=0.)break;p+=d*s;left-=s;vec2 e=dirOf(textureLod(flow,p/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*curl*smoothstep(-.1,.5,dot(e,d))));}
  vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*position.y;
  S s=surf(clamp(q.xy,0.,1.));
  vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vP=a.xyz;vN=s.N;vId=s.id;vLife=a.w;vR=r;vHalf=Ln*pxW*q.z;
  float neat=L==3?.5:1.;vLoose=loose*neat;   // the finest brush keeps to its shape and colour
- vBase=b.rgb;vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.z*511.,b.w*377.))-.5;
+ vBase=b.rgb;vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
  gl_Position=vec4(p/res*2.-1.,0.,1.);}`,
     HEAD +
@@ -892,6 +907,9 @@ export class Painter {
 
     this.timer?.mark('Surfaces');
     this.surfaces(scene, camera);
+    const right = new V3(),
+      up = new V3();
+    camera.matrixWorld.extractBasis(right, up, new V3());
     const [position, normal, motion] = this.gRT.textures,
       frame: Frame = {
         picture: this.ldr.texture,
@@ -900,6 +918,8 @@ export class Painter {
         motion,
         viewProjection: new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
         eye: new V3().setFromMatrixPosition(camera.matrixWorld),
+        right,
+        up,
         far: camera.far,
         pixel: 2 / (camera.projectionMatrix.elements[5] * this.h),
         scale: this.scale,
@@ -946,7 +966,7 @@ export class Painter {
     const flow = this.flow.texture,
       ldr = frame.picture;
 
-    if (view !== 'post') this.strokes(surf, flow, ldr, dt, unit, frame.byColour);
+    if (view !== 'post') this.strokes(frame, surf, dt, unit);
     if (view !== 'strokes') {
       this.timer?.mark('Post filter');
       this.run(this.m.mKuw, this.kuw, {
@@ -989,15 +1009,10 @@ export class Painter {
     this.timer?.stop();
   }
 
-  private strokes(
-    surf: Values,
-    flow: THREE.Texture,
-    ldr: THREE.Texture,
-    dt: number,
-    unit: number,
-    byColour: number,
-  ): void {
-    const r = this.r,
+  private strokes(frame: Frame, surf: Values, dt: number, unit: number): void {
+    const { picture: ldr, byColour, right, up } = frame,
+      flow = this.flow.texture,
+      r = this.r,
       p = this.p,
       s = this.fitPool(Math.max(0.6, p.size), unit),
       rows = this.rows.slice(1);
@@ -1037,6 +1052,8 @@ export class Painter {
       since: this.sinceReset,
       repaint: p.repaint,
       widthPx,
+      right,
+      up,
       wipe,
     });
     this.state = [nxt, cur];
