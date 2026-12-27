@@ -19,7 +19,8 @@ Read these when the work touches them:
 
 ## Rules
 
-- The renderer stays scene-agnostic: no per-scene tuning, tags or special materials. `src/painter.ts` must not import from `src/scenes.ts` or `src/main.ts`.
+- The renderer stays scene-agnostic: no per-scene tuning, tags or special materials. `src/painter.ts` must not import from `src/scenes.ts`, `src/models.ts` or `src/main.ts`.
+- Only add models whose licence allows it to a public site, and list them in `public/models/CREDITS.md` and `CREDITS` in `src/models.ts`.
 - TypeScript strict, three.js `WebGLRenderer`, GLSL ES 3.00 in template strings.
 - Judge visual changes in motion as well as in stills, and show before-and-after images.
 - Report frame time when a change could affect speed.
@@ -32,7 +33,7 @@ On `localhost`, `window.lab` steps the page without waiting for real time:
 ```js
 lab.hold(true);            // stop the live loop
 lab.st.drift = false;      // hold the camera still
-lab.pickScene('dancers');  // or 'tabletop', 'valley'
+lab.pickScene('dancers');  // or 'tabletop', 'valley'; for a ready-made model, await lab.pickModel('portrait')
 lab.run(90);               // 90 steps of 1/60 s; the canvas needs about 2 s to fill
 ```
 

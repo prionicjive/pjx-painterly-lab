@@ -191,6 +191,20 @@ input[type='range'] {
 #scene {
   display: contents;
 }
+#credit {
+  margin: 8px 0 4px;
+  font-size: 14px;
+}
+#credit:empty {
+  display: none;
+}
+#credit + p {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+#credit + p a {
+  color: inherit;
+}
 #fps {
   font-variant-numeric: tabular-nums;
   font-size: 14px;
