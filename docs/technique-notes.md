@@ -89,7 +89,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Strokes turn with their surface only when motion is supplied. Reading the turn from guessed motion made slip worse (7.5° against 6.0°).
 - With low `follows`, slide says little: it only compares two weak matches.
 - A real game works: 190 frames of FreeDoom, painted from its screen alone. The score bar and weapon get painted too, and small text becomes unreadable.
-- Nothing here has been timed on a real GPU yet. The "Test the speed" button on `frames.html` does that.
+- Nothing here has been timed on a real GPU yet. The "Test the speed" button on `frames.html` does that. It times the shared window, video or picture if there is one, looking for motion in every frame, and the Ballroom otherwise.
 
 ## Frame time
 

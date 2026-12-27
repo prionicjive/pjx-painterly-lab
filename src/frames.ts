@@ -78,7 +78,7 @@ function start(): void {
 
   function tick(dt: number): void {
     if (source) {
-      const fresh = source.fresh;
+      const fresh = source.fresh || manual; // the speed test looks for motion in every frame, new or not
       source.fresh = false;
       if (view === 'scene') blit(source.texture);
       else painter.paintFrame(reader.read({ picture: source.texture, fresh }, painter.w, painter.h), dt, view);
@@ -140,7 +140,7 @@ function start(): void {
     if ('requestVideoFrameCallback' in video) {
       const next = () => {
         s.fresh = true;
-        size(); // a shared window can change shape
+        if (!manual) size(); // a shared window can change shape
         if (source === s) video.requestVideoFrameCallback(next);
       };
       use(s);
@@ -218,10 +218,9 @@ function start(): void {
     const button = $<HTMLButtonElement>('measure'),
       out = $('timings'),
       gl = renderer.getContext(),
-      kept = { source, view, style, given: blinkers.given, size: painter.p.size };
+      shared = source, // time this if there is one, with the brush as it is; otherwise the test scene
+      kept = { view, style, given: blinkers.given, size: painter.p.size };
     button.disabled = manual = true;
-    source = null;
-    view = 'strokes';
     const one = (name: string, change: () => void): SpeedCase => ({
       name,
       split: true,
@@ -233,13 +232,25 @@ function start(): void {
       },
     });
     try {
+      const show = (name: string, v: View): SpeedCase => ({
+        name,
+        split: v !== 'scene',
+        setup() {
+          view = v;
+          reader.reset();
+          painter.repaint();
+        },
+      });
       const tables = await speedTest(
-        [
-          ...(Object.keys(GIVEN) as Given[]).map((g) => one(GIVEN[g], () => setGiven(g))),
-          one('Not painted', () => (view = 'scene')),
-        ],
+        shared
+          ? [show('Painted', 'strokes'), show('Not painted', 'scene')]
+          : [
+              ...(Object.keys(GIVEN) as Given[]).map((g) => one(GIVEN[g], () => setGiven(g))),
+              one('Not painted', () => (view = 'scene')),
+            ],
         {
           frame(dt, timed) {
+            if (source !== shared) throw new Error('The picture was closed during the test. Please try again.');
             painter.timer = reader.timer = timed ? gpu : null;
             tick(dt);
           },
@@ -251,17 +262,21 @@ function start(): void {
           progress: (t) => (out.textContent = t),
         },
       );
-      out.textContent = `Ballroom, Dabs, ${canvas.width} × ${canvas.height}\n\n${tables}`;
+      const what = shared
+        ? `Your picture (${shared.width()} × ${shared.height()}), ${style}, size ${kept.size}`
+        : 'Ballroom, Dabs';
+      out.textContent = `${what}, painted at ${canvas.width} × ${canvas.height}\n\n${tables}`;
     } catch (e) {
       out.textContent = (e as Error).message;
     }
     painter.timer = reader.timer = null;
-    source = kept.source;
     view = kept.view;
-    setStyle(kept.style);
-    painter.p.size = kept.size;
-    $<HTMLInputElement>('size').value = String(kept.size);
-    setGiven(kept.given);
+    if (!shared) {
+      setStyle(kept.style);
+      painter.p.size = kept.size;
+      $<HTMLInputElement>('size').value = String(kept.size);
+      setGiven(kept.given);
+    }
     button.disabled = manual = false;
     size();
   };
