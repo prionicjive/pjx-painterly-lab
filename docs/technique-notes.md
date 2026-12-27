@@ -83,7 +83,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Ready-made models
 
-27 December 2026, `tools/capture.mjs`, Dabs, 480 x 270, brush size 1, scene and camera moving. The models are in `public/models`, with nothing tuned in the painter for them. They have not been timed on a real GPU.
+27 December 2026, `tools/capture.mjs`, Dabs, 480 x 270, brush size 1, scene and camera moving. The models are in `public/models`, with nothing tuned in the painter for them. The lab page's speed test includes them, but they have not been timed on a real GPU yet.
 
 | Model, what it tests | Bare canvas | Strokes | Layers | Slide |
 |---|---|---|---|---|

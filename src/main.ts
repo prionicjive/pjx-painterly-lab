@@ -304,8 +304,8 @@ function start(): void {
       out = $('timings'),
       gl = renderer.getContext(),
       pixel = new Uint8Array(4);
-    const one = (scene: SceneName, style: StyleName, name = '', change = () => {}): SpeedCase => ({
-      name: `${NAMES[scene]}, ${style}${name && ', ' + name}`,
+    const timed = (title: string, start: () => void, style: StyleName, name = '', change = () => {}): SpeedCase => ({
+      name: `${title}, ${style}${name && ', ' + name}`,
       split: !name,
       setup() {
         st.view = 'strokes';
@@ -313,12 +313,20 @@ function start(): void {
         painter.setSize(width, height);
         applyStyle(style);
         change();
-        pickScene(scene);
+        start();
       },
     });
+    const one = (scene: SceneName, style: StyleName, name?: string, change?: () => void) =>
+      timed(NAMES[scene], () => pickScene(scene), style, name, change);
     button.disabled = manual = true;
     st.play = st.drift = true;
+    asked++; // a model still downloading must not appear halfway through
     try {
+      // Fetch every model first, so that the network is not part of any timing.
+      out.textContent = 'Loading the models…';
+      const ready = await Promise.all(
+        (Object.keys(MODEL_NAMES) as ModelName[]).map(async (k) => ({ k, scene: await models.load(k) })),
+      );
       const tables = await speedTest(
         [
           one('tabletop', 'Dabs'),
@@ -335,6 +343,16 @@ function start(): void {
           one('dancers', 'Dabs', 'half coverage', () => (painter.p.coverage = 0.5)),
           one('dancers', 'Dabs', 'half the pixels', () =>
             painter.setSize(width * Math.SQRT1_2, height * Math.SQRT1_2),
+          ),
+          ...ready.map(({ k, scene }) =>
+            timed(
+              MODEL_NAMES[k],
+              () => {
+                st.scene = k;
+                show(scene);
+              },
+              'Dabs',
+            ),
           ),
           one('dancers', 'Dabs', 'again, to check for heat'),
         ],
