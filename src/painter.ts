@@ -10,7 +10,8 @@
 // Route "post": anisotropic Kuwahara filter + bristle texture dragged along the same flow field.
 // Both end in the same finishing pass (paint relief, canvas, colour grade).
 import * as THREE from 'three';
-import type { PassTimer } from './gpu-timer';
+import type { PassTimer } from './gpu-timer.js';
+import { Surfaces } from './surfaces.js';
 
 const N = 256, // strokes in one row of the pool
   SIZES = [1.25, 0.5, 0.25, 0.125], // the four brushes, broad to finest, as shares of the brush width
@@ -75,6 +76,20 @@ export interface PaintSettings extends BrushStyle {
   warm: number;
   canvas: number;
 }
+/** How much work goes into each frame. It never touches the settings in `p`, so a style keeps its character at any quality. */
+export interface Quality {
+  /** Share of the visible pixels to paint, up to 1. The finish always runs at full size. */
+  pixels: number;
+  /** The most edge smoothing (MSAA) for the picture under the paint. `Painter.samples` can lower it further. */
+  samples: number;
+  /** Multiplies the brush size. Broader strokes means fewer of them. */
+  broader: number;
+  /** Multiplies the coverage. */
+  coverage: number;
+}
+export const FULL_QUALITY: Quality = { pixels: 1, samples: 4, broader: 1, coverage: 1 };
+const SETTLE = 1; // seconds that a change of quality takes to show in the strokes
+
 /** Everything the painter reads to paint one frame. `render` makes it from a scene; `FrameReader` from a bare picture. */
 export interface Frame {
   /** The finished picture: display colours, mipmapped, `OVER` times the visible size on each side. */
@@ -95,15 +110,13 @@ export interface Frame {
   pixel: number;
   /** Rough size of the scene; sets the scale of the Swirl flow. */
   scale: number;
+  /** Subtracted from distances before they are compared, for a camera without perspective. */
+  back?: number;
   /** 1 = objects have no ids, so strokes stop where the picture's colour changes. */
   byColour: number;
 }
 type Values = Record<string, unknown>;
 type Target = THREE.WebGLRenderTarget;
-interface Previous {
-  m: THREE.Matrix4;
-  s: THREE.Matrix4 | null;
-}
 const uniformsOf = (values: Values): Record<string, THREE.IUniform> =>
   Object.fromEntries(Object.entries(values).map(([k, value]) => [k, { value }]));
 
@@ -126,14 +139,17 @@ float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
 `;
 // Shared access to the surface seen at a screen position. Sky becomes a very distant dome.
 const SURF = `
-uniform sampler2D gPos,gNor,gDis; uniform mat4 VP,IVP; uniform vec3 cam; uniform float skyR,pxW; uniform vec2 res;
-vec3 proj(vec3 P){vec4 c=VP*vec4(P,1.);return vec3(c.xy/max(c.w,1e-5)*.5+.5,c.w);}
-vec3 skyP(vec2 uv){vec4 a=IVP*vec4(uv*2.-1.,1.,1.);return cam+normalize(a.xyz/a.w-cam)*skyR;}
+uniform sampler2D gPos,gNor,gDis; uniform mat4 VP; uniform mat3 rays; uniform vec3 cam; uniform float skyR,pxW,back; uniform vec2 res;
+vec3 proj(vec3 P){vec4 c=VP*vec4(P,1.);return vec3(c.xy/max(c.w,1e-12)*.5+.5,c.w);}
+// How far away it counts as. That is less than it is when the camera has no perspective; see parallel().
+float away(vec3 P){float d=distance(P,cam)-back;return back>0.?max(d,back*2e-5):d;}
+vec3 skyP(vec2 uv){return cam+normalize(rays*vec3(uv*2.-1.,1.))*skyR;}
 // spin: how far it turned about N since the last frame, radians. clear: form of see-through things in front, 0 = none.
-struct S{vec3 P;vec3 N;vec3 D;float id;float spin;float clear;};
-S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec4 a=texelFetch(gPos,p,0),n=texelFetch(gNor,p,0);S s;s.id=a.w;s.clear=n.w;
+// bends: drawn with the scene's own shader, so it may also move in ways that D does not tell.
+struct S{vec3 P;vec3 N;vec3 D;float id;float spin;float clear;bool bends;};
+S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec4 a=texelFetch(gPos,p,0),n=texelFetch(gNor,p,0);S s;s.id=a.w;s.clear=n.w;s.bends=false;
  if(a.w<.5){s.P=skyP(uv);s.N=normalize(cam-s.P);s.D=vec3(0.);s.spin=0.;}
- else{s.P=a.xyz;s.N=n.xyz;vec4 d=texelFetch(gDis,p,0);s.D=d.xyz;s.spin=d.w;}return s;}
+ else{s.P=a.xyz;s.N=n.xyz;vec4 d=texelFetch(gDis,p,0);s.D=d.xyz;s.bends=d.w>2.;s.spin=s.bends?d.w-4.:d.w;}return s;}
 `;
 const CELL = `
 uniform vec4 spacing; uniform float coverage;
@@ -347,90 +363,21 @@ function makeMaterials() {
     gNor: t,
     gDis: t,
     VP: m4(),
-    IVP: m4(),
+    rays: new THREE.Matrix3(),
     cam: new V3(),
     skyR: 1,
+    back: 0,
     pxW: 1,
     res: new V2(),
   });
 
-  // Surface pass: works for rigid, skinned, instanced and morphing meshes alike.
-  const gmat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    side: THREE.DoubleSide,
-    blending: THREE.NoBlending,
-    uniforms: {
-      uPrev: { value: m4() },
-      uPrevSkin: { value: m4() },
-      uPrevBones: { value: null },
-      uId: { value: 1 },
-      uSide: { value: 0 },
-      uMap: { value: null },
-      uMapAt: { value: new THREE.Matrix3() },
-      uAlphaMap: { value: null },
-      uAlphaMapAt: { value: new THREE.Matrix3() },
-      uHas: { value: new V3() },
-      uSolid: { value: 1 },
-      uCut: { value: 0 },
-      uClear: { value: false },
-    },
-    vertexShader: `
-#include <common>
-#include <morphtarget_pars_vertex>
-#include <skinning_pars_vertex>
-in vec4 color; out vec3 vW,vD,vN; out vec2 vU; out float vA; uniform mat4 uPrev,uPrevSkin; uniform highp sampler2D uPrevBones;
-mat4 pb(float i){int s=textureSize(uPrevBones,0).x,j=int(i)*4,x=j%s,y=j/s;
- return mat4(texelFetch(uPrevBones,ivec2(x,y),0),texelFetch(uPrevBones,ivec2(x+1,y),0),texelFetch(uPrevBones,ivec2(x+2,y),0),texelFetch(uPrevBones,ivec2(x+3,y),0));}
-void main(){
-#include <beginnormal_vertex>
-#include <morphnormal_vertex>
-#include <skinbase_vertex>
-#include <skinnormal_vertex>
-#include <begin_vertex>
-#include <morphtarget_vertex>
- vec3 rest=transformed; vU=uv; vA=color.a;
-#include <skinning_vertex>
- vec4 q=vec4(transformed,1.),o=q; vec3 n=objectNormal;
-#ifdef USE_INSTANCING
- q=instanceMatrix*q; o=q; n=mat3(instanceMatrix)*n;
-#endif
- vec4 w=modelMatrix*q; vec3 was=(uPrev*o).xyz;
-#ifdef USE_SKINNING
- vec4 b=bindMatrix*vec4(rest,1.);
- was=(uPrevSkin*(pb(skinIndex.x)*b*skinWeight.x+pb(skinIndex.y)*b*skinWeight.y+pb(skinIndex.z)*b*skinWeight.z+pb(skinIndex.w)*b*skinWeight.w)).xyz;
-#endif
- vW=w.xyz; vD=w.xyz-was; vN=transpose(inverse(mat3(modelMatrix)))*n; gl_Position=projectionMatrix*viewMatrix*w; }`,
-    fragmentShader: `layout(location=0) out vec4 o0; layout(location=1) out vec4 o1; layout(location=2) out vec4 o2;
-in vec3 vW,vD,vN; in vec2 vU; in float vA; uniform float uId,uSolid,uCut; uniform vec3 uHas; uniform bool uClear; uniform int uSide;
-uniform sampler2D uMap,uAlphaMap; uniform mat3 uMapAt,uAlphaMapAt;
-void main(){ if((uSide==0&&!gl_FrontFacing)||(uSide==1&&gl_FrontFacing))discard;
- // How solid it is here. Where most of what is seen lies behind it, the paint belongs to what is behind.
- float solid=uSolid; if(uHas.x>0.)solid*=texture(uMap,(uMapAt*vec3(vU,1.)).xy).a; if(uHas.y>0.)solid*=texture(uAlphaMap,(uAlphaMapAt*vec3(vU,1.)).xy).g;
- if(uHas.z>0.)solid*=vA; if(solid<uCut!=uClear)discard;
- vec3 n=normalize(vN+1e-9); if(dot(n,cameraPosition-vW)<0.)n=-n;
- // Only leave a trace of its form, strongest at the rim, as glass looks.
- if(uClear){o0=o2=vec4(0.);o1=vec4(0.,0.,0.,gl_FrontFacing?1.-.7*dot(n,normalize(cameraPosition-vW)):0.);return;}
- // Half the curl of the motion along the surface is how far it turned about its normal. Both slopes come from this
- // triangle alone, so they hold at edges and for bending skin.
- vec3 ex=dFdx(vW),ey=dFdy(vW),g=cross(ex,ey);float turn=.5*(dot(dFdx(vD),ey)-dot(dFdy(vD),ex))/max(length(g),1e-20)*(dot(g,n)<0.?-1.:1.);
- o0=vec4(vW,uId); o1=vec4(n,0.); o2=vec4(vD,asin(clamp(turn,-1.,1.))); }`,
-  });
-  // The same for see-through things, which add to what is behind them.
-  const gclear = gmat.clone();
-  Object.assign(gclear, {
-    uniforms: gmat.uniforms,
-    depthWrite: false,
-    transparent: true,
-    blending: THREE.CustomBlending,
-    blendSrc: THREE.OneFactor,
-    blendDst: THREE.OneFactor,
-  });
-
   const mResolve = pass(
-    `uniform sampler2D src; uniform float exposure;
+    `uniform sampler2D src; uniform float exposure; uniform bool see,shown,margin;   // shown: these are display colours already. margin: it has none, so mirror its edges
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
-void main(){vec3 c=aces(max(texture(src,uv).rgb,0.)*exposure*.8);c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));o0=vec4(c,1.);}`,
-    { src: t, exposure: 1 },
+void main(){vec2 q=uv;if(margin)q=1.-abs(1.-abs((uv-.5)*float(${OVER})+.5));vec4 s=texture(src,q);float a=see?clamp(s.a,0.,1.):1.;vec3 c=max(s.rgb,0.)/max(a,1e-3);
+if(!shown){c=aces(c*exposure*.8);c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
+ o0=vec4(c,a);}`,
+    { src: t, see: false, shown: false, margin: false, exposure: 1 },
   );
 
   // Structure tensor of colour AND form, so strokes follow a curved wall even when it is one flat colour.
@@ -442,7 +389,7 @@ void main(){vec2 e=1.5/res;vec3 gx=vec3(0.),gy=vec3(0.);
   gx+=w*(textureLod(ldr,uv+vec2(e.x,k*e.y),1.).rgb-textureLod(ldr,uv+vec2(-e.x,k*e.y),1.).rgb);
   gy+=w*(textureLod(ldr,uv+vec2(k*e.x,e.y),1.).rgb-textureLod(ldr,uv+vec2(k*e.x,-e.y),1.).rgb);}
  vec2 d=2./res;S a=surf(uv+vec2(d.x,0.)),b=surf(uv-vec2(d.x,0.)),c=surf(uv+vec2(0.,d.y)),f=surf(uv-vec2(0.,d.y));
- vec3 nx=a.N-b.N,ny=c.N-f.N; float zx=log(distance(a.P,cam)/distance(b.P,cam)),zy=log(distance(c.P,cam)/distance(f.P,cam));
+ vec3 nx=a.N-b.N,ny=c.N-f.N; float zx=log(away(a.P)/away(b.P)),zy=log(away(c.P)/away(f.P));
  zx=clamp(zx*6.,-1.,1.);zy=clamp(zy*6.,-1.,1.); if(abs(zx)<.12)zx=0.; if(abs(zy)<.12)zy=0.;
  vec2 k=clamp(vec2(a.clear-b.clear,c.clear-f.clear),-1.,1.);
  vec3 T=vec3(dot(gx,gx),dot(gy,gy),dot(gx,gy))*.25+vec3(dot(nx,nx),dot(ny,ny),dot(nx,ny))*.3+vec3(zx*zx,zy*zy,zx*zy)*.6+vec3(k*k,k.x*k.y);
@@ -461,7 +408,7 @@ ${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textu
  vec3 T=a.xyz+b.xyz*.25+c.xyz*.08; vec2 d=-vec2(T.x-T.y,2.*T.z);          // direction ALONG edges, as a doubled angle
  float A=length(d)/(T.x+T.y+1e-6);
  S s=surf(uv);vec3 q=s.id<.5?(s.P-cam)/skyR*5.:s.P/worldScale*5.;          // quiet areas: a slow flow fixed in the world
- float e=.02,n0=vn3(q);vec4 px=vec4(IVP[0].xyz,0.);vec3 rx=normalize((skyP(uv+vec2(.01,0.))-skyP(uv))),ry=normalize((skyP(uv+vec2(0.,.01))-skyP(uv)));
+ float e=.02,n0=vn3(q);vec3 rx=normalize((skyP(uv+vec2(.01,0.))-skyP(uv))),ry=normalize((skyP(uv+vec2(0.,.01))-skyP(uv)));
  vec2 g=vec2(vn3(q+rx*e)-n0,vn3(q+ry*e)-n0)/e;vec2 tg=normalize(vec2(-g.y,g.x)+1e-5);
  vec2 quiet=mix(vec2(1.,0.),vec2(tg.x*tg.x-tg.y*tg.y,2.*tg.x*tg.y),clamp(swirl,0.,1.));
  d+=quiet*(.0006+.006*swirl);
@@ -472,7 +419,8 @@ ${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textu
  float level=smoothstep(.03,.2,edge)+smoothstep(.10,.38,edge)*(1.+smoothstep(.20,.36,small));
  ivec2 at=ivec2(gl_FragCoord.xy)*2;vec3 four[4];for(int i=0;i<4;i++)four[i]=texelFetch(ldr,min(at+ivec2(i&1,i>>1),ivec2(res)-1),0).rgb;
  level=max(level,3.*thin(uv,four,4));
- o0=vec4(normalize(d+1e-9),A,level*detail);}`,
+ o0=vec4(normalize(d+1e-9),A,textureLod(ldr,uv,2.).a<.02?-1.:level*detail);   // below 0: nothing here to paint, only the page behind the canvas
+}`,
     { ...surf(), ten: t, ldr: t, thinPx: 5, swirl: 0, worldScale: 1, smallPx: 16, detail: 1 },
   );
 
@@ -481,17 +429,17 @@ ${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textu
     SURF +
       CELL +
       LAYER +
-      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform vec3 right,up,ink;
+      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour,reach;uniform bool wipe;uniform mat4 VP0;uniform ivec4 keep;uniform vec3 right,up,ink;
 ${THIN}// The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
 vec3 laid(float t,S s){vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
 vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;return laid(.5*atan(d.y,d.x),s);}
-float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);return 4.*coverage*k;}
+float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;if(d<0.)return 0.;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);return 4.*coverage*k;}
 // How surely this is just inside an outline. Across a flat surface 1/distance changes evenly, so a dip on either side means
 // that something further away begins there. A bare picture has no distances: there, take the darker side of a colour edge.
-float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w);S s=surf(uv);float e=0.,r=linePx*(1.-.45*smoothstep(1.8,2.8,textureLod(flow,uv,0.).w));   // finer on small shapes
+float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w-back);S s=surf(uv);float e=0.,r=linePx*(1.-.45*smoothstep(1.8,2.8,textureLod(flow,uv,0.).w));   // finer on small shapes
  if(s.id<.5&&s.clear<=0.)return 0.;
- vec3 c=byColour>0.?textureLod(ldr,uv,1.).rgb:vec3(0.);float w=dot(z,vec4(s.P,1.));
+ vec3 c=byColour>0.?textureLod(ldr,uv,1.).rgb:vec3(0.);float w=dot(z,vec4(s.P,1.));if(back>0.)w=max(w,back*2e-5);
  for(int i=0;i<4;i++){float t=float(i)*.7854;vec2 d=vec2(cos(t),sin(t))*r/res;
   if(byColour>0.){for(float k=-1.;k<2.;k+=2.){vec3 o=textureLod(ldr,uv+d*k,1.).rgb;e=max(e,smoothstep(.2,.4,distance(o,c))*step(luma(c),luma(o)));}continue;}
   S a=surf(uv+d),b=surf(uv-d);
@@ -533,34 +481,48 @@ vec3 pick(vec2 uv,int L,bool mark){inked=0.;vec3 c=textureLod(ldr,uv,max(0.,log2
 float make(vec2 uv,vec3 c,int L,vec2 x){float calm=L==3?0.:1.-smoothstep(.9,2.2,textureLod(flow,uv,0.).w),light=smoothstep(.35,.8,luma(c));
  vec3 k=vec3(.18,.35-.2*light,.15+.35*light)*variety*calm;float shape=x.x<k.x?1.:x.x<k.x+k.y?2.:x.x<k.x+k.y+k.z?3.:0.;
  return shape+.5+.49*(x.y*2.-1.-.28*variety)*calm/1.28;}   // slightly smaller on average, so the paint on each pixel stays the same
-void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
+void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-(L==0?0:rows[L-1])>=keep[L];   // in a row that is about to go
  vec4 a=texelFetch(s0,ij,0),b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);float life=wipe?0.:a.w;
  vec4 rnd=rnd4(ij,frame,0);
- if(life!=0.){vec3 P=a.xyz;bool ok=false,mark=L==3&&c.w>=.25&&c.w<.5;   // mark: laid on a line or a dot, see below
+ if(life!=0.){vec3 P=a.xyz;bool ok=false,behind=false,mark=L==3&&c.w>=.25&&c.w<.5;   // mark: laid on a line or a dot, see below
   vec2 q=proj(P).xy;S s=surf(q),now=s;
-  if(distance(P,cam)>skyR*.8){ok=s.id<.5;P=cam+normalize(P-cam)*skyR;q=proj(P).xy;}
+  if(distance(P,cam)>skyR*.8){ok=s.id<.5;
+   // Without perspective every pixel looks the same way, so a sky would rush past at the least turn. Keep it on the screen.
+   if(back>0.&&VP0!=VP){vec4 h=VP0*vec4(P,1.);P=skyP(h.xy/h.w*.5+.5);}
+   P=cam+normalize(P-cam)*skyR;q=proj(P).xy;
+   // Its middle is covered, but it still shows in the gaps between small shapes, as between leaves or in a flock. So it stays,
+   // as it is, while there is sky within its reach.
+   if(!ok)for(int i=0;i<4&&!ok;i++)ok=behind=surf(q+(vec2(i&1,i>>1)-.5)*widthPx*SIZES[L]/res).id<.5;}
   else{float w=proj(P).z,tol=pxW*w*4./max(.2,dot(s.N,normalize(cam-s.P)));
    float e0=s.id<.5?1e9:distance(s.P-s.D,P)+length(s.D)*.01;vec3 D=s.D;     // e0: still under the same pixel?
    vec2 q1=q;vec3 was=vec3(0.);S s1=s;for(int i=0;i<3&&D!=was;i++){was=D;q1=proj(P+D).xy;s1=surf(q1);D=s1.D;}   // done once it settles, which is at once where nothing moves
    float e1=s1.id<.5?1e9:distance(s1.P-s1.D,P);
    if(e0<=e1){D=s.D;s1=s;e1=e0;}
    if(mark&&e1>=tol){for(int i=0;i<9;i++){S o=surf(q1+(vec2(i%3,i/3)-1.)/res);float e=o.id<.5?1e9:distance(o.P-o.D,P);if(e<e1){e1=e;s1=o;D=o.D;}}}   // it may be missing from this pixel only
-   if(e1<tol){ok=true;now=s1;P+=D;if(dot(D,D)>0.)P-=s1.N*dot(P-s1.P,s1.N);}
+   // A small or fast shape may have left its old place within one frame, so that something else is seen there now. Look around
+   // for it. Whatever is found counts only if it was where this stroke was, so a wrong guess does no harm.
+   if(byColour<=0.&&e1>=tol)for(int i=0;i<24&&e1>=tol;i++){float t=(float(i)+.5*float(i>>3))*.7854;S o=surf(q+vec2(cos(t),sin(t))*reach*(i<8?1.:i<16?2.5:6.)/res);
+    if(o.id<.5||dot(o.D,o.D)==0.)continue;o=surf(proj(P+o.D).xy);float e=o.id<.5?1e9:distance(o.P-o.D,P);
+    if(e>=tol&&e<1e8){o=surf(proj(P+o.D).xy);e=o.id<.5?1e9:distance(o.P-o.D,P);}if(e<e1){e1=e;s1=o;D=o.D;}}
+   // Moved in a way that three.js does not tell, as by a scene's own shader, or its parts change places: stay on what is here now.
+   // Not for a finished picture: that is a flat sheet, where the place is always right, so lost strokes would stick to the screen.
+   if(byColour<=0.&&e1>=tol&&s.id>.5&&dot(s.D,s.D)>0.&&distance(s.P,P)<tol){D=vec3(0.);s1=s;s1.bends=true;e1=distance(s.P,P);}
+   if(e1<tol){ok=true;now=s1;P+=D;if(dot(D,D)>0.||s1.bends)P-=s1.N*dot(P-s1.P,s1.N);}
    vec3 r=proj(P);q=r.xy;if(r.z<=0.)q=vec2(-9.);}
   if(any(lessThan(q,vec2(-.03)))||any(greaterThan(q,vec2(1.03))))life=0.;
   else if(life<0.)life=min(0.,life+dt*3.);
   else{life=ok?min(1.,life+dt*(since<2.5?3.:9.)):life-dt*(b.w<1.?7.:60.);if(life<=0.)life=0.;   // ink that has lost its edge would show as a speck
    vec2 qc=clamp(q,0.,1.);
-   if(ok){vec3 t=pick(mark?onto(qc):qc,L,mark);b.w=fract(b.w)+step(.35,inked);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
+   if(ok&&!behind){vec3 t=pick(mark?onto(qc):qc,L,mark);b.w=fract(b.w)+step(.35,inked);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
   vec3 T=c.xyz-now.N*dot(c.xyz,now.N);T=normalize(T+1e-6);T=T*cos(now.spin)+cross(now.N,T)*sin(now.spin);   // turn with the surface
-  if(!mark){vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;T=mix(T,F,1.-exp(-dt));}c.xyz=normalize(T+1e-6);   // and settle slowly into the flow
-  float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);if(mark)full*=2.;
+  if(!mark){vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;T=mix(T,F,1.-exp(-dt));}c.xyz=normalize(T+1e-6);}   // and settle slowly into the flow
+  if(ok){float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);if(mark)full*=2.;
   if(n>full*1.6+min(full,1.)&&rnd.x<(n-full*1.6)/n*dt*(mark?30.:3.))life=mark?0.:-1.;   // at once, or sparks would leave trails
-  if(rnd.y<repaint*dt)life=-1.;}}
+  if(rnd.y<repaint*dt||(spare&&rnd.w<dt*6.))life=-1.;}}
   a=vec4(P,life);
  }else{a=vec4(0.);
   float start=float(L)*.48;bool mark=false;
-  if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.,begin=.01;
+  if(since>start&&!wipe&&!spare&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.,begin=.01;
    for(int i=0;i<4;i++){vec2 u=rnd4(ij,frame,i+1).xy;float T=want(u,L),n=texelFetch(cnt,cellTexel(u,L),0).r;
   float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
    // The count alone misses a strip that a moving shape has just uncovered, because the shape's own strokes fill the cell. So
@@ -589,6 +551,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       cnt: t,
       painted: t,
       rows: new THREE.Vector4(),
+      keep: new THREE.Vector4(),
       dt: 0,
       frame: 0,
       since: 0,
@@ -598,10 +561,12 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       thinPx: 5,
       linePx: 1,
       byColour: 0,
+      reach: 1,
       ink: new THREE.Color(),
       right: new V3(),
       up: new V3(),
       wipe: true,
+      VP0: m4(),
     },
     3,
   );
@@ -615,6 +580,13 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);if(L>0)ij.y+=was
  o0=texelFetch(s0,ij,0);o1=texelFetch(s1,ij,0);o2=texelFetch(s2,ij,0);}`,
     { s0: t, s1: t, s2: t, rows: new THREE.Vector4(), was: new THREE.Vector4() },
     3,
+  );
+
+  // Carries the last frame's paint over to a new size.
+  const mKeep = pass(
+    `uniform sampler2D col,hgt;void main(){o0=texture(col,uv);o1=texture(hgt,uv);}`,
+    { col: t, hgt: t },
+    2,
   );
 
   // Alpha starts at 0 here, so after the strokes are drawn it holds how much of each pixel they cover.
@@ -673,16 +645,16 @@ void main(){vec3 c=vec3(0.);float h=0.,W=0.;
   );
 
   const mFinish = pass(
-    `uniform sampler2D col,hgt;uniform vec2 res;uniform float relief,sat,warm,canvas,unit;
+    `uniform sampler2D col,hgt,ldr;uniform vec2 res;uniform float relief,sat,warm,canvas,unit;uniform bool see;
 float H(vec2 p){float h=texture(hgt,p).r;vec2 q=p*res/unit*1.15;float w=.5+.25*(sin(q.x*2.1)*sin(q.y*1.05+3.14159*step(0.,sin(q.x*1.05)))+sin(q.y*2.1)*.6);return h*relief+w*canvas*.11*(1.-.6*smoothstep(.2,.8,h));}
 void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H(v+vec2(e.x,0.))-H(v-vec2(e.x,0.)),H(v+vec2(0.,e.y))-H(v-vec2(0.,e.y)));
  vec3 n=normalize(vec3(-g*1.7*unit,1.)),l=normalize(vec3(-.55,.65,.75)),c=texture(col,v).rgb;
  float d=dot(n,l)/l.z,sp=pow(max(0.,dot(n,normalize(l+vec3(0.,0.,1.)))),60.);float y=luma(c);
  c=mix(vec3(y),c,sat);c+=warm*mix(vec3(-.022,-.004,.035),vec3(.03,.012,-.03),smoothstep(.15,.8,y));
- c*=mix(1.,d,.62);c+=max(0.,sp-.42)*.10*relief;o0=vec4(clamp(c,0.,1.),1.);}`,
-    { col: t, hgt: t, res: new V2(), relief: 1, sat: 1, warm: 0, canvas: 0.5, unit: 1 },
+ c*=mix(1.,d,.62);c+=max(0.,sp-.42)*.10*relief;float a=see?textureLod(ldr,v,0.).a:1.;o0=vec4(clamp(c,0.,1.)*a,a);}`,
+    { col: t, hgt: t, ldr: t, see: false, res: new V2(), relief: 1, sat: 1, warm: 0, canvas: 0.5, unit: 1 },
   );
-  const mCopy = pass(`uniform sampler2D src;void main(){o0=vec4(texture(src,(uv-.5)/float(${OVER})+.5).rgb,1.);}`, {
+  const mCopy = pass(`uniform sampler2D src;void main(){vec4 c=texture(src,(uv-.5)/float(${OVER})+.5);o0=vec4(c.rgb*c.a,c.a);}`, {
     src: t,
   });
   // What a stroke needs to know about the surface under each of its pixels, in a quarter of the space.
@@ -693,8 +665,6 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
     { gPos: t, gNor: t, VP: m4() },
   );
   return {
-    gmat,
-    gclear,
     mNear,
     mResolve,
     mTensor,
@@ -702,6 +672,7 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
     mFlow,
     mUpdate,
     mMove,
+    mKeep,
     mUnder,
     mBrush,
     mKuw,
@@ -711,39 +682,16 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
   };
 }
 
-/** How solid a material is, so that paint sits on what is really seen: on a leaf card, but behind glass, smoke and flames. */
-function solidity(m: THREE.Material) {
-  const {
-      map = null,
-      alphaMap = null,
-      transmission = 0,
-      transmissionMap = null,
-      roughness = 1,
-    } = m as THREE.MeshPhysicalMaterial,
-    // Light that only adds to or multiplies the picture has no surface of its own. Nor has a see-through effect drawn by
-    // its own shader, if it leaves no depth.
-    effect =
-      m.blending === THREE.AdditiveBlending ||
-      m.blending === THREE.SubtractiveBlending ||
-      m.blending === THREE.MultiplyBlending ||
-      (m instanceof THREE.ShaderMaterial && m.transparent && !m.depthWrite),
-    soft = m.transparent || m.alphaHash,
-    uses = soft || m.alphaTest > 0,
-    through = transmissionMap ? 0 : transmission * (1 - roughness),
-    most = effect ? 0 : (uses ? m.opacity : 1) * (1 - through),
-    cut = effect || soft || through ? Math.max(0.5, m.alphaTest) : m.alphaTest;
-  for (const t of [map, alphaMap]) if (t?.matrixAutoUpdate) t.updateMatrix();
-  return {
-    /** How solid it can be at most, 0 to 1. */
-    most,
-    /** Places less solid than this are left out. */
-    cut,
-    map: uses ? map : null,
-    alphaMap: uses ? alphaMap : null,
-    vertexAlpha: uses && m.vertexColors,
-    /** Shows its form, though what is behind it is seen: glass and water, but not smoke, whose edge is in its picture. */
-    clear: !effect && most < cut && most > 0.02 && !map && !alphaMap,
-  };
+/** A pixel's place is the eye plus its distance times (across, up, 1) through this matrix. */
+function raysOf(frame: Frame): THREE.Matrix3 {
+  const back = frame.viewProjection.clone().invert(),
+    ray = (x: number, y: number) => {
+      const P = new V3(x, y, 0.5).applyMatrix4(back),
+        far = new THREE.Vector4(P.x, P.y, P.z, 1).applyMatrix4(frame.viewProjection).w;
+      return P.sub(frame.eye).divideScalar(far);
+    },
+    mid = ray(0, 0);
+  return new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeBasis(ray(1, 0).sub(mid), ray(0, 1).sub(mid), mid));
 }
 
 function makeStrokes() {
@@ -777,9 +725,10 @@ function makeStrokes() {
     gNor: null,
     gDis: null,
     VP: new THREE.Matrix4(),
-    IVP: new THREE.Matrix4(),
+    rays: new THREE.Matrix3(),
     cam: new V3(),
     skyR: 1,
+    back: 0,
     pxW: 1,
     res: new V2(),
   };
@@ -794,13 +743,15 @@ function makeStrokes() {
       `in vec3 position;uniform sampler2D s0;
 void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFetch(s0,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);gl_PointSize=1.;
  if(a.w<=0.||q.z<=0.||any(lessThan(q.xy,vec2(0.)))||any(greaterThanEqual(q.xy,vec2(1.)))){gl_Position=vec4(9.,9.,9.,1.);return;}
+ // Paint that something has just passed in front of does not fill the place for what is there now.
+ S s=surf(q.xy);if(s.id>.5&&q.z>proj(s.P).z+2.*length(s.D)+pxW*q.z*6./max(.2,dot(s.N,normalize(cam-s.P)))){gl_Position=vec4(9.,9.,9.,1.);return;}
  gl_Position=vec4((vec2(cellTexel(q.xy,L))+.5)/vec2(2048.,512.)*2.-1.,0.,1.);}`,
     `precision highp float;out vec4 o;void main(){o=vec4(1.);}`,
     {
       ...surf,
       res: new V2(),
       VP: new THREE.Matrix4(),
-      IVP: new THREE.Matrix4(),
+      rays: new THREE.Matrix3(),
       cam: new V3(),
       s0: null,
       rows: new THREE.Vector4(),
@@ -843,7 +794,7 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
     HEAD +
       SURF +
       LAYER +
-      `in vec3 position;uniform sampler2D s0,s1,s2,flow,gNear;uniform mat3 rays;uniform float widthPx,lengthPx,curl,vary,loose,variety;
+      `in vec3 position;uniform sampler2D s0,s1,s2,flow,gNear;uniform bool reversed;uniform float widthPx,lengthPx,curl,vary,loose,variety;
 uniform sampler2D ldr;
 // What a stroke hands to its pixels. Laptop and phone GPUs write this to memory for every corner of every stroke, so it is
 // packed: colours as whole numbers, small values in pairs.
@@ -918,7 +869,8 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
 #ifndef CORE
  order+=.5;
 #endif
- gl_Position=vec4(p/res*2.-1.,top?-1.:1.-2.*order/float(rows.w*${N}+2),1.);}`,
+ float z=top?-1.:1.-2.*order/float(rows.w*${N}+2);
+ gl_Position=vec4(p/res*2.-1.,reversed?.5-.5*z:z,1.);}`,
     `precision highp float;precision highp int;precision highp sampler2D;
 in vec2 vT;flat in vec4 vPlane;flat in float vId;flat in uvec3 vA;
 #ifndef CORE
@@ -960,14 +912,14 @@ void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.
       ...surf,
       res: new V2(),
       VP: new THREE.Matrix4(),
-      IVP: new THREE.Matrix4(),
+      rays: new THREE.Matrix3(),
       cam: new V3(),
       s0: null,
       s1: null,
       s2: null,
       rows: new THREE.Vector4(),
       gNear: null,
-      rays: new THREE.Matrix3(),
+      reversed: false,
       flow: null,
       brush: null,
       ldr: null,
@@ -1026,32 +978,52 @@ void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.
 }
 
 export class Painter {
-  /** Live settings. After changing `dry` or `square`, set `brushDirty`. */
+  /** Live settings. */
   readonly p: PaintSettings;
-  /** Rough size of the scene in world units; sets the scale of the Swirl flow. */
-  scale = 1;
-  brushDirty = true;
+  /** Rough size of the scene in world units; sets the scale of the Swirl flow. 0 = judge it from the first frame after `repaint`. */
+  scale = 0;
+  /** Take the colors as the canvas would show them: the renderer's tone mapping and color space, and shaders that ignore both.
+   *  Otherwise the painter does its own tone mapping. */
+  followTone = false;
+  /** The most pixels to paint at full quality. A larger picture is painted at this size and finished at its own. */
+  maxPixels = Infinity;
   /** Most strokes the painter may keep. Where a small brush would need more, it paints with a slightly larger one. */
   maxStrokes = 262144;
-  /** Edge smoothing (MSAA) for the picture under the paint. Takes effect at the next `setSize`. */
+  /** Edge smoothing (MSAA) for the picture under the paint. Takes effect at the next `setSize`. `Quality` can lower it. */
   samples = 4;
   /** Set this to time each part of a frame on the GPU. */
   timer: PassTimer | null = null;
   /** Changes what the painter knows about a scene before it paints it. For testing how little it can work from. */
   filter: ((frame: Frame) => Frame) | null = null;
+  /** Size of the painting in pixels, with its margin. Smaller than the visible picture when the quality is lowered. */
   w = 0;
   h = 0;
   frame = 0;
+  private quality = FULL_QUALITY;
+  /** What `setSize` was given, and the same with the margin. */
+  private seen = [0, 0];
+  private full = [0, 0];
+  /** Where the brush is on its way to `quality`, and the seconds left until it gets there. */
+  private broader = 1;
+  private thinner = 1;
+  private settle = 0;
+  /** Drop the rows of the pool that the new quality has no use for, once it has settled. */
+  private trim = false;
   private sinceReset = 0;
+  /** What `scale` was judged to be, or 0 until something can be seen. */
+  private judged = 0;
+  /** The `dry` and `square` that the brush texture was made with. */
+  private brushed = [NaN, NaN];
   private wipe = true;
-  private nextId = 1;
+  /** The last frame's `viewProjection`. */
+  private before = new THREE.Matrix4();
+  /** The page behind the canvas shows where the scene is empty. */
+  private see = false;
   private readonly r: THREE.WebGLRenderer;
   private readonly cam1 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly quad: THREE.Mesh;
   private readonly qs = new THREE.Scene();
-  private readonly prev = new WeakMap<THREE.Object3D, Previous>();
-  private readonly ids = new WeakMap<THREE.Object3D, number>();
-  private readonly bones = new WeakMap<THREE.Skeleton, THREE.DataTexture>();
+  private readonly surfaces: Surfaces;
   private readonly f = (type: THREE.TextureDataType, o: THREE.RenderTargetOptions = {}): THREE.RenderTargetOptions => ({
     type,
     format: THREE.RGBAFormat,
@@ -1092,6 +1064,7 @@ export class Painter {
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.r = renderer;
+    this.surfaces = new Surfaces(renderer);
     if (!renderer.extensions.has('EXT_color_buffer_float'))
       throw new Error('This device cannot render to float textures, which the brushstrokes need.');
     renderer.extensions.has('EXT_float_blend');
@@ -1129,25 +1102,63 @@ export class Painter {
     } = makeStrokes());
     this.resizePool(SIZES.map(() => 1));
     this.setSize(1280, 720);
+    renderer.domElement.addEventListener('webglcontextrestored', this.restored);
+  }
+
+  /** Free everything the painter keeps on the GPU. Do not use it afterwards. The renderer and the scenes are not touched. */
+  dispose(): void {
+    this.r.domElement.removeEventListener('webglcontextrestored', this.restored);
+    for (const t of [...this.rts, ...this.state, this.count, this.brush]) t.dispose();
+    this.surfaces.dispose();
+    for (const m of [...Object.values(this.m), this.mCount, this.mStroke, this.mCore]) m.dispose();
+    const points = this.sCount.children[0] as THREE.Points;
+    for (const g of [this.quad.geometry, points.geometry, ...this.ribbons]) g.dispose();
+  }
+  /** The browser took the GPU away for a while. three.js makes the textures again, but empty. */
+  private readonly restored = (): void => {
+    this.brushed = [NaN, NaN];
+    this.repaint();
+  };
+
+  /** Change how much work goes into each frame. The strokes stay, and ease over to their new size and number. */
+  setQuality(quality: Quality): void {
+    if (quality === this.quality) return;
+    this.quality = quality;
+    if (quality.broader !== this.broader || quality.coverage !== this.thinner) {
+      this.settle = SETTLE;
+      this.trim = true;
+    }
+    this.setSize(this.seen[0], this.seen[1]);
+  }
+  /** True while a change of quality is still on its way, so frame times do not yet show what it saves. */
+  get settling(): boolean {
+    return this.settle > 0;
   }
 
   /** Size of the visible picture, in pixels. */
   setSize(w: number, h: number): void {
-    w = Math.max(16, Math.round(w * OVER));
-    h = Math.max(16, Math.round(h * OVER));
-    if (this.w === w && this.h === h && this.sceneRT.samples === this.samples) return;
+    const big = (n: number, k: number) => Math.max(16, Math.round(n * k * OVER)),
+      k = Math.sqrt(this.quality.pixels * Math.min(1, this.maxPixels / (w * h))),
+      samples = Math.min(this.samples, this.quality.samples);
+    this.seen = [w, h];
+    this.full = [big(w, 1), big(h, 1)];
+    w = big(w, k);
+    h = big(h, k);
+    if (this.w === w && this.h === h && this.sceneRT.samples === samples) return;
     this.w = w;
     this.h = h;
-    for (const t of this.rts) t.dispose();
+    const old = this.rts,
+      was = this.paint as Target | undefined;
     const f = this.f,
       H = THREE.HalfFloatType,
       lin = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
     const mip = { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true };
     const rt = (W: number, HH: number, o: THREE.RenderTargetOptions) => new THREE.WebGLRenderTarget(W, HH, o),
       hw = w >> 1,
-      hh = h >> 1;
-    this.sceneRT = rt(w, h, f(H, { ...lin, depthBuffer: true, samples: this.samples }));
-    this.gRT = rt(w, h, f(THREE.FloatType, { count: 3, depthBuffer: true }));
+      hh = h >> 1,
+      stencilBuffer = !!this.r.getContextAttributes()?.stencil;
+    this.sceneRT = rt(w, h, f(H, { ...lin, depthBuffer: true, stencilBuffer, samples }));
+    this.gRT = rt(w, h, f(THREE.FloatType, { count: 3, depthBuffer: true, stencilBuffer }));
     // Only position needs full precision. This makes the target a third smaller.
     this.gRT.textures[1].type = this.gRT.textures[2].type = H;
     this.ldr = rt(w, h, f(THREE.UnsignedByteType, mip));
@@ -1173,6 +1184,13 @@ export class Painter {
       this.kuw,
       this.postRT,
     ];
+    // Strokes are placed by looking at the last frame's paint. Without it, they would take the whole canvas for bare.
+    if (was) {
+      const target = this.r.getRenderTarget();
+      this.run(this.m.mKeep, this.paint, { col: was.textures[0], hgt: was.textures[1] });
+      this.r.setRenderTarget(target);
+    }
+    for (const t of old) t.dispose();
   }
 
   /** Give each brush size this many rows of strokes, keeping the strokes already painted. */
@@ -1204,31 +1222,55 @@ export class Painter {
     });
   }
 
-  /** Make room for the strokes this brush needs. Returns the brush size to use, larger if they would be too many. */
-  private fitPool(size: number, unit: number): number {
-    const want = (s: number) =>
-        SPACING.map((d, i) =>
-          Math.ceil((SHARE[i] * SPARE * this.p.coverage * this.w * this.h) / (d * s * unit) ** 2 / N),
-        ),
-      most = Math.floor(this.maxStrokes / N),
-      sum = (a: number[]) => a.reduce((x, y) => x + y);
-    let need = want(size);
-    if (sum(need) > most) {
-      size *= Math.sqrt(sum(need) / (most - SIZES.length)); // the spare rows allow for rounding up
-      need = want(size);
+  /**
+   * Make room for the strokes this brush needs. Returns the brush size to use, larger if they would be too many, and how
+   * many rows of each brush to keep strokes in.
+   */
+  private fitPool(size: number, coverage: number, unit: number): { size: number; keep: number[] } {
+    const most = Math.floor(this.maxStrokes / N),
+      sum = (a: number[]) => a.reduce((x, y) => x + y),
+      fit = (size: number, coverage: number) => {
+        const want = (s: number) =>
+          SPACING.map((d, i) => Math.ceil((SHARE[i] * SPARE * coverage * this.w * this.h) / (d * s * unit) ** 2 / N));
+        let need = want(size);
+        if (sum(need) > most) {
+          size *= Math.sqrt(sum(need) / (most - SIZES.length)); // the spare rows allow for rounding up
+          need = want(size);
+        }
+        return { size, need };
+      },
+      roomy = (need: number[]) => {
+        const more = need.map((n) => Math.ceil(n * 1.15));
+        return sum(more) > most ? need : more;
+      },
+      now = fit(size, coverage),
+      have = SIZES.map((_, i) => this.rows[i + 1] - this.rows[i]);
+    let need = now.need,
+      keep = have;
+    if (this.trim) {
+      // On the way to another quality. Make room for the end at once if it needs more, or empty the rows it has no use
+      // for and then drop them, because even an empty slot costs time.
+      const { broader, coverage: share } = this.quality,
+        goal = fit(Math.max(0.6, this.p.size * broader), this.p.coverage * share).need;
+      if (this.settle > 0) {
+        need = need.map((n, i) => Math.max(n, goal[i]));
+        keep = roomy(goal);
+      } else {
+        this.trim = false;
+        if (sum(have) > sum(roomy(goal))) this.resizePool(roomy(goal));
+        return { size: now.size, keep: roomy(goal) };
+      }
     }
-    const have = SIZES.map((_, i) => this.rows[i + 1] - this.rows[i]);
     // Grow a little past the need, and shrink only when far too big, so dragging a slider rarely resizes.
-    if (need.some((n, i) => n > have[i]) || sum(have) > sum(need) * 2) {
-      const roomy = need.map((n) => Math.ceil(n * 1.15));
-      this.resizePool(sum(roomy) > most ? need : roomy);
-    }
-    return size;
+    if (need.some((n, i) => n > have[i]) || sum(have) > sum(need) * 2) this.resizePool(roomy(need));
+    else return { size: now.size, keep };
+    return { size: now.size, keep: this.trim ? keep : roomy(need) };
   }
 
   /** Wipe the canvas and paint it again from blank. */
   repaint(): void {
     this.sinceReset = 0;
+    this.judged = 0;
     this.wipe = true;
   }
 
@@ -1242,123 +1284,125 @@ export class Painter {
     for (const k in set) if (mat.uniforms[k]) mat.uniforms[k].value = set[k];
   }
 
-  /** Position, normal and motion of every visible surface. */
-  private surfaces(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  /** Rough size of the scene: the middle distance of what the camera sees, from a few rows of the picture. 1 if it sees nothing. */
+  private judge(camera: THREE.Camera): number {
+    if (this.judged) return this.judged;
+    const { w, h } = this,
+      eye = new V3().setFromMatrixPosition(camera.matrixWorld),
+      row = new Float32Array(w * 4),
+      far: number[] = [];
+    for (let i = 1; i < 8; i++) {
+      this.r.readRenderTargetPixels(this.gRT, 0, Math.floor((h * i) / 8), w, 1, row);
+      for (let x = 0; x < w * 4; x += 16)
+        if (row[x + 3] > 0.5) far.push(Math.hypot(row[x] - eye.x, row[x + 1] - eye.y, row[x + 2] - eye.z));
+    }
+    this.judged = far.sort((a, b) => a - b)[far.length >> 1] ?? 0;
+    return this.judged || 1;
+  }
+
+  /**
+   * A camera without perspective, as one with an extremely long lens. Everything after the surface pass can then work in one
+   * way. It stands so far back that things land within a small part of a pixel of where they are in the picture.
+   */
+  private parallel(
+    camera: THREE.OrthographicCamera,
+  ): Pick<Frame, 'viewProjection' | 'eye' | 'far' | 'pixel' | 'scale' | 'back'> {
+    const P = camera.projectionMatrix.elements,
+      tall = 2 / Math.abs(P[5]), // the height of the picture in the world
+      depth = this.judge(camera) * (this.judged ? 1 : (camera.near + camera.far) / 2), // where the two agree exactly
+      D = tall * 1e4,
+      toward = new V3().setFromMatrixColumn(camera.matrixWorld, 2).normalize(),
+      w = D - depth,
+      // prettier-ignore
+      M = new THREE.Matrix4().set(
+        D * P[0], D * P[4], -P[12], P[12] * w,
+        D * P[1], D * P[5], -P[13], P[13] * w,
+        0, 0, -1, w - D / 2,
+        0, 0, -1, w,
+      ); // depth is not used, but this must have an inverse
+    return {
+      viewProjection: M.multiply(camera.matrixWorldInverse),
+      eye: new V3().setFromMatrixPosition(camera.matrixWorld).addScaledVector(toward, w),
+      far: Math.max(D * 0.4, (D + camera.far) / 3), // four times this is the sky: near enough to keep its place exactly
+      pixel: tall / (D * this.h),
+      scale: this.scale || tall * 1.5,
+      back: D - tall * 1.5, // compare distances as if seen through an ordinary lens
+    };
+  }
+
+  /** Let the camera see the margin too. Returns how to undo it. */
+  private widen(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera): () => void {
+    // three.js turns a camera round on first use when depth is reversed. Do it now, or it would undo the margin below.
+    if (
+      this.r.capabilities.reversedDepthBuffer &&
+      !(camera as unknown as { reversedDepth: boolean }).reversedDepth
+    ) {
+      (camera as unknown as { _reversedDepth: boolean })._reversedDepth = true;
+      camera.updateProjectionMatrix();
+    }
+    const P = camera.projectionMatrix,
+      P0 = P.clone();
+    for (const i of [0, 1, 4, 5, 8, 9, 12, 13]) P.elements[i] /= OVER; // all of x and y, as the picture may be off center
+    camera.projectionMatrixInverse.copy(P).invert();
+    return () => {
+      P.copy(P0);
+      camera.projectionMatrixInverse.copy(P).invert();
+    };
+  }
+
+  /** Where the surfaces are and how they moved, for a camera with the margin. `first` is false to add to what is there. */
+  private survey(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+    first = true,
+  ): Omit<Frame, 'picture'> {
+    this.surfaces.draw(scene, camera, this.gRT, first);
+    const right = new V3(),
+      up = new V3();
+    camera.matrixWorld.extractBasis(right, up, new V3());
+    const [position, normal, motion] = this.gRT.textures,
+      seen = { position, normal, motion, right, up, byColour: 0 };
+    return camera instanceof THREE.OrthographicCamera
+      ? { ...seen, ...this.parallel(camera) }
+      : {
+          ...seen,
+          viewProjection: new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+          eye: new V3().setFromMatrixPosition(camera.matrixWorld),
+          far: Math.min(camera.far, 1e12),
+          pixel: 2 / (camera.projectionMatrix.elements[5] * this.h),
+          scale: this.scale || this.judge(camera),
+        };
+  }
+
+  /** The surfaces of a scene that something else draws. Together with its finished picture, `paintOver` can paint it. */
+  look(scene: THREE.Scene, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, first: boolean): Omit<Frame, 'picture'> {
     const r = this.r,
-      { gmat, gclear } = this.m,
-      u = gmat.uniforms,
-      clear: THREE.Mesh[] = [],
-      layers = new Map<THREE.Object3D, number>(),
-      touched: [THREE.Mesh, Previous, THREE.Mesh['onBeforeRender'] | null][] = [],
-      hidden: THREE.Object3D[] = [];
-    scene.traverse((o) => {
-      if (o instanceof THREE.Line || o instanceof THREE.Points || o instanceof THREE.Sprite) {
-        if (o.visible) {
-          hidden.push(o);
-          o.visible = false;
-        }
-        return;
-      }
-      if (!(o instanceof THREE.Mesh)) return;
-      const id = this.ids.get(o) ?? this.nextId++;
-      this.ids.set(o, id);
-      const prev: Previous = this.prev.get(o) ?? {
-        m: o.matrixWorld.clone(),
-        s: o instanceof THREE.SkinnedMesh ? o.matrixWorld.clone().multiply(o.bindMatrixInverse) : null,
-      };
-      this.prev.set(o, prev);
-      touched.push([o, prev, Object.prototype.hasOwnProperty.call(o, 'onBeforeRender') ? o.onBeforeRender : null]);
-      const mat = Array.isArray(o.material) ? o.material[0] : o.material,
-        look = solidity(mat);
-      if (look.most < look.cut) {
-        layers.set(o, o.layers.mask);
-        o.layers.mask = 0; // nothing solid to draw
-      }
-      if (look.clear) clear.push(o);
-      let pb: THREE.DataTexture | undefined;
-      if (o instanceof THREE.SkinnedMesh) {
-        const sk = o.skeleton,
-          live = sk.boneTexture ?? sk.computeBoneTexture().boneTexture!;
-        pb = this.bones.get(sk);
-        if (!pb || pb.image.data!.length !== sk.boneMatrices.length) {
-          const { width, height } = live.image;
-          pb = new THREE.DataTexture(sk.boneMatrices.slice(), width, height, THREE.RGBAFormat, THREE.FloatType);
-          pb.needsUpdate = true;
-          this.bones.set(sk, pb);
-        }
-      }
-      o.onBeforeRender = () => {
-        u.uPrev.value.copy(prev.m);
-        if (prev.s) u.uPrevSkin.value.copy(prev.s);
-        u.uPrevBones.value = pb ?? null;
-        u.uId.value = id;
-        u.uSide.value = mat.side;
-        u.uMap.value = look.map;
-        if (look.map) u.uMapAt.value.copy(look.map.matrix);
-        u.uAlphaMap.value = look.alphaMap;
-        if (look.alphaMap) u.uAlphaMapAt.value.copy(look.alphaMap.matrix);
-        u.uHas.value.set(+!!look.map, +!!look.alphaMap, +look.vertexAlpha);
-        u.uSolid.value = look.most;
-        u.uCut.value = look.cut;
-        gmat.uniformsNeedUpdate = gclear.uniformsNeedUpdate = true;
-      };
-    });
-    const bg = scene.background,
-      sh = r.shadowMap.autoUpdate,
-      cc = r.getClearColor(new THREE.Color()),
-      ca = r.getClearAlpha();
-    scene.background = null;
-    scene.overrideMaterial = gmat;
-    r.shadowMap.autoUpdate = false;
-    r.setRenderTarget(this.gRT);
-    r.setClearColor(0, 0);
-    r.clear();
-    r.render(scene, camera);
-    scene.overrideMaterial = null;
-    for (const [o, mask] of layers) o.layers.mask = mask;
-    // Glass and the like, over the same depths. Not with an override, or three.js would prepare for real glass again.
-    if (clear.length && r.extensions.has('EXT_float_blend')) {
-      const seen = camera.layers.mask,
-        kept = clear.map((o) => [o, o.layers.mask, o.material] as const);
-      for (const o of clear) {
-        o.layers.mask = o.layers.mask & seen ? 1 << 31 : 0;
-        o.material = gclear;
-      }
-      camera.layers.mask = 1 << 31;
-      u.uClear.value = true;
-      r.render(scene, camera);
-      u.uClear.value = false;
-      camera.layers.mask = seen;
-      for (const [o, mask, material] of kept) {
-        o.layers.mask = mask;
-        o.material = material;
-      }
+      auto = r.autoClear,
+      tm = r.toneMapping,
+      restore = this.widen(camera);
+    r.autoClear = false;
+    r.toneMapping = THREE.NoToneMapping;
+    try {
+      return this.survey(scene, camera, first);
+    } finally {
+      restore();
+      r.autoClear = auto;
+      r.toneMapping = tm;
     }
-    scene.background = bg;
-    r.shadowMap.autoUpdate = sh;
-    r.setClearColor(cc, ca);
-    const done = new Set<THREE.Skeleton>();
-    for (const [o, p, f] of touched) {
-      if (f) o.onBeforeRender = f;
-      else delete (o as Partial<THREE.Mesh>).onBeforeRender;
-      p.m.copy(o.matrixWorld);
-      if (o instanceof THREE.SkinnedMesh && p.s) {
-        p.s.multiplyMatrices(o.matrixWorld, o.bindMatrixInverse);
-        if (!done.has(o.skeleton)) {
-          done.add(o.skeleton);
-          const b = this.bones.get(o.skeleton)!;
-          (b.image.data as Float32Array).set(o.skeleton.boneMatrices);
-          b.needsUpdate = true;
-        }
-      }
-    }
-    for (const o of hidden) o.visible = true;
+  }
+
+  /** Paint over a finished picture of the visible size, in display colors. Its margin is mirrored from its edges. */
+  paintOver(picture: THREE.Texture, known: Omit<Frame, 'picture'>, dt: number): void {
+    this.see = true; // whatever the page's own steps left clear
+    this.run(this.m.mResolve, this.ldr, { src: picture, see: true, shown: true, margin: true });
+    const frame = { ...known, picture: this.ldr.texture };
+    this.paintFrame(this.filter ? this.filter(frame) : frame, dt);
   }
 
   /** Draw one frame. Call this instead of `renderer.render()`. `split` (0 to 1) places the divider in 'compare'. */
   render(
     scene: THREE.Scene,
-    camera: THREE.PerspectiveCamera,
+    camera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
     dt: number,
     view: View = 'strokes',
     split = 0.5,
@@ -1369,23 +1413,30 @@ export class Painter {
       auto = r.autoClear,
       tm = r.toneMapping;
     r.autoClear = false;
-    r.toneMapping = THREE.NoToneMapping;
-    const P = camera.projectionMatrix,
-      P0 = P.clone();
-    P.elements[0] /= OVER;
-    P.elements[5] /= OVER;
-    camera.projectionMatrixInverse.copy(P).invert();
+    if (!this.followTone) r.toneMapping = THREE.NoToneMapping;
+    // three.js leaves colors linear in a render target, except in one that it takes for a headset's display. Shaders that write
+    // display colors themselves, as many do, would come out too bright.
+    (this.sceneRT as { isXRRenderTarget?: boolean }).isXRRenderTarget = this.followTone;
+    this.sceneRT.texture.colorSpace = this.followTone ? r.outputColorSpace : THREE.NoColorSpace;
+    const narrow = this.widen(camera);
     const restore = () => {
-      P.copy(P0);
-      camera.projectionMatrixInverse.copy(P).invert();
+      narrow();
       r.autoClear = auto;
       r.toneMapping = tm;
     };
     this.timer?.mark('Scene');
+    this.see = !scene.background && r.getClearAlpha() < 1;
     r.setRenderTarget(this.sceneRT);
     r.clear();
     r.render(scene, camera);
-    this.run(this.m.mResolve, this.ldr, { src: this.sceneRT.texture, exposure });
+    r.toneMapping = THREE.NoToneMapping;
+    this.run(this.m.mResolve, this.ldr, {
+      src: this.sceneRT.texture,
+      see: this.see,
+      shown: this.followTone,
+      exposure,
+      margin: false,
+    });
     if (view === 'scene') {
       this.run(this.m.mCopy, target, { src: this.ldr.texture });
       restore();
@@ -1394,25 +1445,7 @@ export class Painter {
     }
 
     this.timer?.mark('Surfaces');
-    this.surfaces(scene, camera);
-    const right = new V3(),
-      up = new V3();
-    camera.matrixWorld.extractBasis(right, up, new V3());
-    const [position, normal, motion] = this.gRT.textures,
-      frame: Frame = {
-        picture: this.ldr.texture,
-        position,
-        normal,
-        motion,
-        viewProjection: new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-        eye: new V3().setFromMatrixPosition(camera.matrixWorld),
-        right,
-        up,
-        far: camera.far,
-        pixel: 2 / (camera.projectionMatrix.elements[5] * this.h),
-        scale: this.scale,
-        byColour: 0,
-      };
+    const frame: Frame = { ...this.survey(scene, camera), picture: this.ldr.texture };
     this.paintFrame(this.filter ? this.filter(frame) : frame, dt, view, split, target);
     restore();
   }
@@ -1427,14 +1460,21 @@ export class Painter {
     r.autoClear = false;
     this.frame++;
     this.sinceReset += dt;
+    const { broader, coverage } = this.quality,
+      ease = this.wipe || dt >= this.settle ? 1 : dt / this.settle;
+    this.settle = ease === 1 ? 0 : this.settle - dt;
+    this.broader = ease === 1 ? broader : this.broader + (broader - this.broader) * ease;
+    this.thinner = ease === 1 ? coverage : this.thinner + (coverage - this.thinner) * ease;
+    const size = p.size * this.broader;
     const surf = {
       gPos: frame.position,
       gNor: frame.normal,
       gDis: frame.motion,
       VP: frame.viewProjection,
-      IVP: frame.viewProjection.clone().invert(),
       cam: frame.eye,
-      skyR: frame.far * 0.9,
+      skyR: frame.far * 4, // beyond every surface, even in the corners of a wide picture
+      back: frame.back ?? 0,
+      rays: raysOf(frame),
       pxW: frame.pixel,
       res: new V2(this.w, this.h),
     };
@@ -1448,43 +1488,45 @@ export class Painter {
       ...surf,
       ten: this.ten.texture,
       ldr: frame.picture,
-      thinPx: 5.5 * p.size * unit,
+      thinPx: 5.5 * size * unit,
       swirl: p.swirl,
       worldScale: frame.scale,
       detail: p.detail,
-      smallPx: 16 * p.size * unit, // half the width of the window that looks for small shapes, in this target's pixels
+      smallPx: 16 * size * unit, // half the width of the window that looks for small shapes, in this target's pixels
     });
     const flow = this.flow.texture,
       ldr = frame.picture;
 
-    if (view !== 'post') this.strokes(frame, surf, dt, unit);
+    if (view !== 'post') this.strokes(frame, surf, dt, unit, size);
     if (view !== 'strokes') {
       this.timer?.mark('Post filter');
       this.run(this.m.mKuw, this.kuw, {
         ldr,
         flow,
         res: surf.res,
-        radius: Math.min(14, Math.max(2.5, 6.5 * p.size * unit)),
+        radius: Math.min(14, Math.max(2.5, 6.5 * size * unit)),
       });
       this.run(this.m.mPost, this.postRT, {
         src: this.kuw.texture,
         flow,
         res: surf.res,
-        len: 26 * p.size * p.length * unit,
+        len: 26 * size * p.length * unit,
         vary: p.vary,
-        grain: Math.max(1.2, 2.4 * p.size * unit),
+        grain: Math.max(1.2, 2.4 * size * unit),
       });
     }
     const fin = (rt: Target) =>
       this.run(this.m.mFinish, target, {
         col: rt.textures[0],
         hgt: rt.textures[1],
-        res: surf.res,
+        ldr,
+        see: this.see,
+        res: new V2(this.full[0], this.full[1]), // the canvas texture and relief stay sharp at any quality
         relief: p.relief,
         sat: p.sat,
         warm: p.warm,
         canvas: p.canvas,
-        unit,
+        unit: this.full[1] / OVER / 800,
       });
     this.timer?.mark('Finish');
     if (view === 'compare') {
@@ -1500,22 +1542,22 @@ export class Painter {
     this.timer?.stop();
   }
 
-  private strokes(frame: Frame, surf: Values, dt: number, unit: number): void {
+  private strokes(frame: Frame, surf: Values, dt: number, unit: number, size: number): void {
     const { picture: ldr, byColour, right, up } = frame,
       flow = this.flow.texture,
       r = this.r,
       p = this.p,
-      s = this.fitPool(Math.max(0.6, p.size), unit),
+      coverage = p.coverage * this.thinner,
+      { size: s, keep } = this.fitPool(Math.max(0.6, size), coverage, unit),
       rows = this.rows.slice(1);
-    if (this.brushDirty) {
+    if (this.brushed[0] !== p.dry || this.brushed[1] !== p.square) {
       this.run(this.m.mBrush, this.brush, { dry: p.dry, square: p.square });
-      this.brushDirty = false;
+      this.brushed = [p.dry, p.square];
     }
     this.timer?.mark('Update strokes');
     const widthPx = 36 * s * unit,
       lengthPx = 92 * s * p.length * unit,
       spacing = new THREE.Vector4(...SPACING).multiplyScalar(s * unit),
-      coverage = p.coverage,
       hex = (c: number) => new THREE.Color().setHex(c, THREE.LinearSRGBColorSpace); // display colours, as in the picture
     const [cur, nxt] = this.state;
     this.set(this.mCount, { ...surf, s0: cur.textures[0], rows, spacing, coverage });
@@ -1540,6 +1582,7 @@ export class Painter {
       cnt: this.count.texture,
       painted: this.paint.textures[0], // still the last frame's
       rows,
+      keep,
       dt,
       frame: this.frame,
       since: this.sinceReset,
@@ -1547,14 +1590,17 @@ export class Painter {
       variety: p.variety,
       widthPx,
       line: p.line,
-      thinPx: 5.5 * p.size * unit,
+      thinPx: 5.5 * size * unit,
       linePx: 8 * s * unit,
       byColour,
+      reach: 12 * unit,
       ink: hex(p.ink),
       right,
       up,
       wipe,
+      VP0: this.before,
     });
+    this.before = frame.viewProjection.clone();
     this.state = [nxt, cur];
     this.timer?.mark('Draw strokes');
     this.run(this.m.mNear, this.near, surf);
@@ -1577,21 +1623,10 @@ export class Painter {
     this.bend((lengthPx * SIZES[0]) / unit);
     for (const o of this.lines) o.visible = p.line > 0;
     this.cores.forEach((o, layer) => (o.visible = layer < this.skipHidden));
-    // A pixel's place is the eye plus its distance times (across, up, 1) through this matrix.
-    const back = frame.viewProjection.clone().invert(),
-      ray = (x: number, y: number) => {
-        const P = new V3(x, y, 0).applyMatrix4(back),
-          far = new THREE.Vector4(P.x, P.y, P.z, 1).applyMatrix4(frame.viewProjection).w;
-        return P.sub(frame.eye).divideScalar(far);
-      },
-      mid = ray(0, 0),
-      rays = new THREE.Matrix3().setFromMatrix4(
-        new THREE.Matrix4().makeBasis(ray(1, 0).sub(mid), ray(0, 1).sub(mid), mid),
-      );
     this.set(this.mStroke, {
       ...surf,
       gNear: this.near.texture,
-      rays,
+      reversed: r.capabilities.reversedDepthBuffer,
       s0: nxt.textures[0],
       s1: nxt.textures[1],
       s2: nxt.textures[2],

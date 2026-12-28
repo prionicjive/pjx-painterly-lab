@@ -20,6 +20,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 - Fast-moving limbs get ragged. The rim of bare canvas behind them is about a third of what it was.
 - Lines about a pixel wide are thinner than in the picture and still have gaps, mostly over busy backgrounds. See "Spokes, clear glass and grass".
+- Swarms of shapes only a few pixels wide still show some bare canvas between them. See "Swarms and flocks".
 - Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
 ## Stroke measurements
@@ -83,7 +84,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 | Picture only | 0.10 / 0.07 | 0.11 / 0.44 | 0.23 / 0.00 | 6.0° / 18.3° |
 
 - A still looks nearly the same from the picture alone. Colour edges are enough to steer strokes and choose brushes. The canvas stays covered (0.1-0.3% bare).
-- Motion is what is missed. Without it, the painter has to guess motion by comparing pictures, and plain areas (walls, a tabletop, water) give it nothing to compare. The paint there slips.
+- (Improved since: see "Steadier paint from a finished picture".) Motion is what is missed. Without it, the painter has to guess motion by comparing pictures, and plain areas (walls, a tabletop, water) give it nothing to compare. The paint there slips.
 - The guess was typically 0.2-0.5 pixels a frame off, and 0.8-1.5 in the worst tenth, where the true motion was typically 0.7-1.1. These scenes are nearly untextured, so they are hard cases for it.
 - Depth without motion does not help. A game that hands over motion vectors gets most of the way to the full scene.
 - Strokes turn with their surface only when motion is supplied. Reading the turn from guessed motion made slip worse (7.5° against 6.0°).
@@ -91,6 +92,44 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - A real game works: 190 frames of FreeDoom, painted from its screen alone. The score bar and weapon get painted too, and small text becomes unreadable.
 - Frame time on the RTX 4080, Taylor's own game window (2416 x 1440, painted at 1794 x 1069), Dabs: 2.0 ms. By pass: read picture 0.42 (finding the motion), flow 0.09, update strokes 0.11, draw strokes 1.26, finish 0.02. So it costs about the same as painting a scene, whose surface pass (0.1-0.35 ms) is replaced by reading the picture. The search stops early on pictures that hardly change, so fast motion may cost slightly more.
 - That is painting alone. Capturing a window through the browser adds a delay and a frame-rate limit, which have not been measured.
+
+## Steadier paint from a finished picture
+
+28 December 2026. "Painting from a finished picture" found that paint slips on plain walls and floors, because they show no motion. The painter now also works out how the view moves as a whole, and uses that where a spot shows nothing better.
+
+- **How.** Eight numbers describe how any flat surface moves as the camera turns and travels, and how everything moves when it only turns. They are fitted to the firm matches of the coarse-to-fine search, three times over as it gets finer. Matches that disagree, such as people walking, count for little.
+- **Fast turns.** The last frame's answer is the starting point. If shifting the whole picture by one of 561 steps fits clearly better, that is used instead.
+- **Score bars.** Anything fixed to the screen votes for "no move" and used to spoil the fit. It is now left out, unless most of the picture is still.
+- **Choosing.** At the end, each spot takes the whole view's move if that explains the picture as well as its own match does.
+
+How far the motion found is from the truth, in pixels a frame, at 800 x 450. "Plain" is only the places with almost nothing to see in a 13-pixel window. "Moves" is the usual true motion. The scenes are Tabletop, Valley, Ballroom, Garden and Studio. FreeDoom's true motion comes from its own depth and camera position, so it is less exact.
+
+| | Moves | All, before / after | Plain, before / after |
+|---|---|---|---|
+| Camera turns on the spot, five scenes | 13.3 | 0.61 / 0.13 | 1.78 / 0.09 |
+| Camera swings round the scene, five scenes | 1.9 | 0.67 / 0.49 | 1.15 / 0.81 |
+| Camera walks forward, five scenes | 4.5 | 1.14 / 0.74 | 3.39 / 1.19 |
+| FreeDoom, fast turn | 20.5 | 1.10 / 0.47 | 9.88 / 0.57 |
+| FreeDoom, walking | 6.5 | 0.82 / 0.68 | 2.93 / 1.22 |
+| FreeDoom, side-stepping by a wall | 1.8 | 0.53 / 0.47 | 0.78 / 0.64 |
+| FreeDoom, all at once | 8.4 | 1.41 / 1.35 | 6.81 / 4.73 |
+
+The painted result, from the picture alone, Dabs, 480 x 270, `tools/capture.mjs --given picture`. "Follows" is as above: 1 = the paint on a surface is unchanged four frames later. "Turning" is new: the camera turns on the spot, as in a first-person game.
+
+| Scene | Turning, follows before / after | Swinging, follows before / after | Bare canvas, before / after | Layers, before / after |
+|---|---|---|---|---|
+| Tabletop | 0.16 / 0.51 | 0.14 / 0.22 | 0.0 / 0.2% | 16.3 / 16.8 |
+| Valley | 0.32 / 0.56 | 0.24 / 0.21 | 0.2 / 0.2% | 18.6 / 18.6 |
+| Ballroom | 0.23 / 0.49 | 0.10 / 0.13 | 0.3 / 0.4% | 18.1 / 17.9 |
+| Garden | 0.14 / 0.48 | 0.04 / 0.15 | 0.0 / 0.0% | 17.7 / 17.7 |
+| Studio | 0.32 / 0.50 | 0.27 / 0.28 | 0.0 / 0.0% | 18.3 / 18.3 |
+
+- With depth and true motion supplied, "turning" scored 0.40 in Tabletop, 0.34 in Valley and 0.44 in Ballroom. So when the camera only turns, guessed motion is now as good for the paint as motion handed over by a game.
+- In longer clips at 800 x 450 (75 frames), follows went from 0.13 to 0.31 when panning across Ballroom, and from 0.11 to 0.14 when walking and turning through FreeDoom.
+- **What is left is walking and circling.** Near things then move differently from far ones, and one set of numbers cannot describe both. Valley got slightly worse when swinging round it.
+- Tried and dropped: a second set of numbers fitted to whatever the first does not explain, such as a floor beside a wall. Each spot picked between them from its neighbors. It was no better on any clip.
+- Tried and dropped: pulling every match towards the whole view's move. When the first fit was poor, it kept confirming itself.
+- **Frame time is not measured.** The search gains 14 very small passes and one at its finest size (up to about 300 pixels high). The speed test on `frames.html` shows them under "Read picture", which was 0.42 ms on the RTX 4080 before. Painting a scene does not use any of this.
 
 ## Frame time
 
@@ -301,7 +340,7 @@ Same tool and settings as above, 480 x 270, Dabs unless noted.
 - Still weak: spokes on a turning wheel stay patchy, and long grass in Contour turns mostly to ink. Blocks and Lamplit lose dark patterns, such as shaded bricks, by design: they simplify darks.
 - Slide stays at 0.00-0.02 everywhere, and slip in Valley and Ballroom is unchanged. In Ballroom, Contour lays the same amount of ink.
 - From a finished picture alone, Garden's fence also comes out fuller. This was only looked at, not measured.
-- Things drawn as sprites or points still have no surface of their own.
+- Things drawn as sprites or points had no surface of their own here. Most now do; see "Unfamiliar scenes".
 - The extra work is a search for thin things (up to 12 more picture reads for each pixel of the half-size flow pass), more reads for each empty finest slot, and one more read for each pixel of the finest strokes. Scenes with glass also draw those meshes again. Which of these costs the most has not been measured.
 
 Frame time on the M5 laptop at 1718 x 1222, one run. "Before" comes from the earlier runs in "Painting styles", "Filling what a moving shape uncovers" and "Outlines that hold in motion", so it is not back to back. Not timed on the RTX 4080.
@@ -423,6 +462,190 @@ Frame time on the M5 laptop at 1718 x 1222, one run. "Before" is the run in "Che
 | Lantern | 7.6 (131) | 7.7 (130) |
 
 - Frames took 2% longer on average, and at most 5% (Valley). With runs at different times, part of that may be chance. Everything timed at its usual settings passes 60 fps.
+
+## Quality that follows the device
+
+28 December 2026. Five levels, and an automatic setting that moves between them to stay near 60 fps. Full quality (level 5) is identical to the version before, pixel for pixel (Dabs in Ballroom, Contour in Glass, Lamplit in Garden at size 0.6).
+
+| Level | Pixels painted | Brush | Coverage | Edge smoothing |
+|---|---|---|---|---|
+| 5 | 100% | x 1 | x 1 | 4x |
+| 4 | 70% | x 1 | x 1 | 4x |
+| 3 | 50% | x 1.15 | x 1 | 4x |
+| 2 | 35% | x 1.3 | x 0.95 | 4x |
+| 1 | 25% | x 1.5 | x 0.9 | 2x |
+
+- **Resolution goes first**, because paint hides it best. Paint relief and canvas texture are still worked out at full size, so the picture keeps its grain.
+- **Fewer strokes come next.** Part of the cost is per stroke, so resolution alone cannot halve a frame.
+- **The strokes stay when the level changes.** They live in the world, so a new resolution leaves them where they are. Size and number ease over 1 s. Surplus strokes dry off first, and only then does the pool shrink, because empty slots cost time too.
+- **Seen from the page, only frame spacing is known.** It works in every browser, but on a 60 Hz display it cannot show time to spare. So a better level is tried after 4 s of smooth frames, and each failed try doubles that wait, up to 4 minutes.
+- **If the lowest level is no faster, painting is not to blame** (a battery saver at 30 fps, a 50 Hz display, a scene that is slow by itself), and the better picture comes back.
+
+Ballroom and Valley in Dabs, 480 x 270, `tools/capture.mjs`, scene and camera moving.
+
+| Scene | Bare canvas, level 5 / 1 | Strokes, level 5 / 1 | Layers, level 5 / 1 | Follows, level 5 / 1 | Slide, level 5 / 1 | Usual slip, level 5 / 1 |
+|---|---|---|---|---|---|---|
+| Ballroom | 0.3 / 0.4% | 100,000 / 43,000 | 17.4 / 16.7 | 0.50 / 0.47 | 0.01 / 0.01 | 1.6 / 1.8° |
+| Valley | 0.2 / 0.2% | 105,000 / 45,000 | 18.5 / 17.3 | 0.53 / 0.39 | 0.01 / 0.00 | 2.1 / 1.0° |
+
+- Changing level with everything still, at 480 x 270, left no canvas bare (0.0%). The first frame after a change differs by 4.5-4.8 levels of 255 on average, mostly in sharpness, and later ones by 2 or less.
+- What the lowest level loses: outlines of objects get jagged, a wire fence in Garden mostly disappears, and the rim behind fast figures is wider. Faces hold up.
+- **No frame times yet.** The saving at each level has not been measured on any GPU, and nothing has been tried on a real phone. From the M5 timings above, a guess is 17% less time at level 4, 36% at 3, 51% at 2 and 62% at 1. `tools/quality.mjs` uses that guess to run the automatic setting against made-up devices. The speed test on the lab page now times each level.
+- In those made-up runs it settles within 2-10 s in most cases. Where a device sits between two levels, it tries the better one about six times in five minutes, for 1-3 s each.
+
+## In other projects
+
+28 December 2026. `Painterly` puts the painter in any three.js project with one call. Checked by `tools/package-check.mjs` with three.js 0.180, 0.184 and 0.188, installed outside this repository:
+
+- **Colors.** With canvas, relief and grading off, the painting's average color is within 2 levels of 255 of what `renderer.render` gives, with AgX tone mapping and exposure 1.3.
+- **Nothing left behind.** After `dispose`, the GPU holds as many textures, buffers and programs as before, also with a skinned mesh, glass and changes of size and quality.
+- **Nothing changed.** The renderer, camera and scene have the same state after a frame, also with a render target and an override material.
+- **A lost WebGL context** comes back with the same average color (within 1 level).
+- The lab page paints the same as before, pixel for pixel (Dabs in Tabletop, Contour in Ballroom, Swirl in Glass).
+- Frame time was not measured. Per frame it adds only a few comparisons, and one small read from the GPU on the first frame.
+
+## Unfamiliar scenes
+
+28 December 2026. three.js r180's own example pages, painted untouched with default settings by `tools/examples.mjs` (Dabs, 480 x 270). What broke, and what changed. All of it is in the renderer, with nothing tuned for a page:
+
+- **A reversed depth buffer hid nearly every stroke**, and a logarithmic one most of them. Strokes now compare depth the way the scene does.
+- **Skies drawn as big balls or boxes stayed bare.** They sat near the camera's far limit, where the painter took them for neither sky nor surface. A backdrop around the camera now counts as sky.
+- **Many colors came out too bright.** three.js leaves colors linear when it draws into a texture, but some shaders write display colors themselves. The scene is now drawn exactly as it would be on the canvas.
+- **Shapes moved by a scene's own shader** were painted where the shader had not put them. The surface pass now borrows the material's finished shader, without its lighting. If the result does not compile, it uses the plain one, as before.
+- **Stencil cut-outs, clipping planes and polygon offset** were ignored, so hidden shapes got painted. They now apply.
+- **Instances, batches, shape keys and vertices changed by the page** now carry their strokes as they move.
+- **Solid sprites, and points at least 3 pixels wide,** now have a surface.
+- **Orthographic cameras and transparent canvases** now work. Neither did before.
+
+66 pages were run with the new version, and 65 were painted. 61 could be compared with the version before. "Color" is how far the painting is from the unpainted page, averaged over 16 x 16 pixels, in levels of 255. "Stay" is the share of strokes that live on for 1/6 s.
+
+| | Before | After |
+|---|---|---|
+| Bare canvas, average | 3.2% | 0.25% |
+| Color, average | 9.9 | 4.6 |
+| Pages with color more than 12 off | 18 | 1 |
+| Stay, average | 93.6% | 93.4% |
+
+| Page | Bare canvas, before / after | Color, before / after |
+|---|---|---|
+| shadowmap (reversed depth) | 90.8 / 0.2% | 16.8 / 4.9 |
+| camera_logarithmicdepthbuffer | 76 / 0.2% | 24.8 / 4.3 |
+| lights_hemisphere (sky ball) | 19 / 0.1% | 15.7 / 4.4 |
+| clipping_stencil | 0 / 0% | 75.6 / 4.3 |
+| buffergeometry_instancing | 0 / 11.1% | 54.8 / 6.5 |
+
+The lab scenes did not change beyond chance. `tools/capture.mjs`, Dabs, 640 x 360, both versions run together:
+
+| Scene | Bare canvas, before / after | Layers, before / after | Follows, before / after | Usual slip, before / after |
+|---|---|---|---|---|
+| Ballroom | 0.3 / 0.3% | 16.4 / 16.4 | 0.51 / 0.51 | 1.7 / 1.8° |
+| Garden | 0.6 / 0.6% | 13.0 / 12.9 | 0.43 / 0.42 | 0.5 / 0.5° |
+
+What stays unfixed:
+
+- (Improved since, like the next one: see "Swarms and flocks".) **Thousands of tiny shapes spun by a shader** (buffergeometry_instancing) went from no bare canvas to 11%. The colors are far closer, but strokes cannot follow a motion that three.js does not know.
+- **Large birds flown by a shader** (gpgpu_birds_gltf) leave a patch of bare canvas behind them, 1.0% of the picture against none. Before, that place was covered by smeared paint.
+- **Strokes on sprites are replaced more often** (stay went from 96 to 87%), because they now ride the sprites instead of the background.
+- **Pages that draw in several steps**, such as with effects or outlines, were not painted properly. They now are; see "Pages that draw in several steps".
+- **Lines and wireframes** have no surface. They are painted on what is behind them.
+- **Not tried:** WebGPU scenes, Firefox and Safari (borrowing depends on reading shaders back from the browser), scenes with thousands of separate meshes, and pages whose files come from hosts this machine could not reach.
+- **Frame time has not been measured.** Scenes with ordinary materials do slightly more work on the processor for each object. Borrowed shaders and transparent canvases add work on the GPU.
+
+`tools/package-check.mjs` passes with three.js 0.180 and 0.188, now also with an orthographic camera, a transparent canvas and custom shaders. Colors there match the unpainted scene within 1 level. 0.184 was not run again.
+
+## Unfamiliar scenes and shared windows together
+
+28 December 2026. Found when "Unfamiliar scenes" and "Steadier paint from a finished picture" were first run together. One of the new rules for scenes keeps a stroke in place when the surface under it has moved in a way that three.js does not know. A finished picture is a flat sheet, where every place counts as right, so strokes that should have gone stuck to the screen. Canvas showed through in patches on plain walls and ceilings. The rule now applies to 3D scenes only.
+
+FreeDoom, walking, 30 pictures from the screen alone, Dabs, 640 x 360. "Color" is how far the painting is from the picture, in levels of 255, and "far off" is the share of the picture more than 30 levels away. Both are measured at 160 x 90.
+
+| | Color | Far off |
+|---|---|---|
+| Steadier paint alone | 6.19 | 0.45% |
+| Unfamiliar scenes alone | 6.32 | 0.60% |
+| Both, before the fix | 6.39 | 0.54% |
+| Both, after the fix | 6.19 | 0.45% |
+
+- After the fix the numbers equal those of steadier paint alone, frame by frame. 3D scenes are identical with and without it, pixel for pixel (Dabs in Ballroom, Contour in Garden).
+- The lowest quality level does as well on the same footage: 6.24 and 0.49%. Changing level every 8 pictures gives 6.28 and 0.47%.
+
+## Pages that draw in several steps
+
+28 December 2026. Glow, blur by distance, outlines and the like come from drawing the scene into a texture and filtering that. `Painterly.render` replaces one `render` call, so it had two bad choices: paint the scene and lose the effects, or not paint at all.
+
+`Painterly.paint(() => composer.render())` lets the page draw as usual, finds out on the way which of its steps was the scene, and paints the finished picture with that scene's surfaces. Nothing about the page has to be given. "How the renderer works" says how the scene is found.
+
+39 of three.js r180's example pages, untouched, with `tools/examples.mjs` (Dabs, 480 x 270). Numbers are averages; "color" and "stay" are as in "Unfamiliar scenes".
+
+| Painted from | Pages | Bare canvas | Color | Stay |
+|---|---|---|---|---|
+| The finished picture and its scene | 33 | 0.1% | 4.1 | 94% |
+| The finished picture alone | 5 | 0.0% | 3.5 | 95% |
+| One `render` call, as before | 1 | 0% | 4.4 | 98% |
+
+- The 26 effect pages among them (`webgl_postprocessing*`) all work, with bloom on chosen objects only, blur by distance, outlines, ambient occlusion, reflections, pixelation and halftone dots.
+- Views side by side, such as webgl_multiple_views, have no one camera and are painted from the picture alone.
+
+Does the paint still hold to its surfaces? Ballroom and Valley with blur by distance and glow, `tools/capture.mjs --effects`, Dabs, 480 x 270:
+
+| | Bare canvas | Layers | Follows | Slide | Usual slip / worst tenth |
+|---|---|---|---|---|---|
+| Ballroom, no effects | 0.4% | 17.4 | 0.50 | 0.00 | 1.6 / 8.3° |
+| Ballroom, effects | 0.4% | 17.5 | 0.48 | 0.01 | 1.7 / 8.2° |
+| Ballroom, effects, from the picture alone | 0.1% | 18.1 | 0.08 | 0.00 | 5.5 / 17.2° |
+| Valley, no effects | 0.2% | 18.5 | 0.53 | 0.01 | 2.2 / 6.4° |
+| Valley, effects | 0.3% | 18.5 | 0.54 | 0.00 | 2.6 / 7.8° |
+| Valley, effects, from the picture alone | 0.1% | 18.5 | 0.20 | 0.00 | 2.0 / 7.5° |
+
+- Yes. With effects it holds about as well as without. From the picture alone it follows far less, and on the dancers it slips three times as much.
+
+What stays unfixed:
+
+- **A fade between two scenes** (webgl_postprocessing_transition) follows only one of them, so colors in the other are off (12.9).
+- **Pictures that move on a surface**, such as the live texture in webgl_rtt (16.8), are ahead of their paint, because strokes take a moment to change color. This is not new.
+- **Several scenes at once** share one depth. If the page puts a second scene on top of a first by clearing the depth between them, paint may follow the hidden one.
+- **The margin** round the picture has mirrored colors, so a stroke that enters at an edge can have a slightly wrong color at first.
+- **Very small text and dots** drawn by an effect blur, as they do anywhere.
+- **Frame time has not been measured.** The page's own steps cost what they did. Painting adds a copy of the canvas, but skips drawing the scene once more with smoothing. The lab's speed test now has two lines for it, "with effects" and "with effects, not painted". Their difference is what painting costs.
+- Not tried: real GPUs, Firefox, Safari, and effects from other libraries, such as pmndrs/postprocessing.
+
+## Swarms and flocks
+
+28 December 2026. Two of three.js r180's example pages were left weak by "Unfamiliar scenes": 50,000 small triangles spun by a shader (buffergeometry_instancing), and a flock of flamingos whose places are worked out on the GPU (gpgpu_birds_gltf). The reasons, and what changed:
+
+- **The painter did not know how a shader moves things.** Now the shader runs twice, the second time with last frame's values, so it tells its own motion. On four such pages that motion was right, to within 2 pixels, for 83-98% of the pixels sampled. The rest were mostly places that had just come into view, or so it seems; this was not split up further.
+- **Strokes lost shapes that move far in one frame.** A stroke reads the motion at its old place. A bird that has moved half its own width is no longer there, and the sky tells nothing. A stroke that finds nothing now looks around for its shape, and takes a find only if it was where the stroke was. On the biggest birds, 90-94% of the strokes now last from one frame to the next, against 16-26% before (480 x 270, 30 steps a second). Known motion alone gave 38-47%.
+- **The sky then thinned out between the shapes**, because a stroke went as soon as its middle was covered. The picture got too bright on dark backgrounds. Sky strokes now stay while there is sky within their reach.
+- **Covered paint no longer counts** when the painter decides where strokes are missing.
+
+`tools/examples.mjs`, Dabs, untouched pages. "Color" and "stay" are as in "Unfamiliar scenes".
+
+| Page, size | Bare canvas, before / after | Color, before / after | Stay, before / after |
+|---|---|---|---|
+| Triangles, 480 x 270 | 11.1 / 4.7% | 7.0 / 8.3 | 83 / 96% |
+| Triangles, 800 x 450 | 11.4 / 4.3% | 9.5 / 10.0 | 83 / 96% |
+| Flamingos, 480 x 270 | 0.9 / 0.2% | 4.5 / 5.1 | 83 / 87% |
+| Flamingos, 800 x 450 | 1.1 / 0.2% | 8.4 / 8.9 | 80 / 85% |
+| 22 other pages, average | 0.04 / 0.04% | 4.9 / 4.8 | 94 / 94% |
+
+- The gain is plain to see on the flamingos: wings that were bare canvas are now painted. On the triangles it is slight in a still.
+- Color is a little further off on both pages, because more paint now sits on the shapes and spreads slightly past them.
+- A big bird that enters the view at full speed still shows bare canvas for a few frames, until strokes are laid.
+
+The lab scenes, `tools/capture.mjs`, 480 x 270, Dabs unless noted:
+
+| Scene | Bare canvas, before / after | Layers, before / after | Follows, before / after | Usual slip, before / after |
+|---|---|---|---|---|
+| Ballroom | 0.4 / 0.2% | 17.4 / 17.3 | 0.50 / 0.50 | 1.6 / 1.6° |
+| Ballroom, Contour | 0.0 / 0.0% | 33.3 / 33.3 | 0.41 / 0.42 | 1.5 / 1.6° |
+| Knight | 0.4 / 0.3% | 16.0 / 16.5 | 0.58 / 0.60 | 0.5 / 0.5° |
+| Garden | 0.9 / 0.7% | 13.5 / 13.8 | 0.44 / 0.44 | 0.7 / 0.8° |
+| Campfire | 0.1 / 0.1% | 17.2 / 17.3 | 0.52 / 0.52 | not measured |
+
+- Slide stays at 0.00 in all of them.
+- **Frame time has not been measured**, because this ran without a GPU. The added work is a second run of vertex shaders that a page wrote itself, up to 72 more surface reads for a stroke that has lost its surface, up to four for a covered sky stroke, and three reads for every stroke when strokes are counted. Only the last is paid in every scene.
+- Not known: shaders that read a texture overwritten in place, or attributes other than `position` that the page changes. There, strokes stay on the surface as before.
+- **Tried and dropped, for a fade between two scenes** (webgl_postprocessing_transition): strokes that also stop where the picture's color changes, as for a finished picture. Color went from 12.7 to 10.8, but bare canvas from 0.4 to 2.3%, and it looked much the same.
 
 ## Ideas, not yet tried
 

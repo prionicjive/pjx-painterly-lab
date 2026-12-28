@@ -8,9 +8,13 @@
 //   node tools/capture.mjs --set variety=0 --out shots/alike
 //   node tools/capture.mjs --scenes dancers --size 0.6 --style Knife --width 1280 --height 720
 //   node tools/capture.mjs --given picture --out shots/picture
+//   node tools/capture.mjs --quality 1 --out shots/low        (5 = full, the default, 1 = lowest)
 //
 // `--given` hides the scene from the painter: `picture` leaves only the finished picture, `depth` adds its depth, and
 // `motion` adds both depth and motion. `scene`, the default, hides nothing.
+//
+// `--effects` draws the scene in several steps, with glow and blur by distance, as a page with an `EffectComposer` would, and
+// paints over the result the way `Painterly.paint` does.
 //
 // Printed for each scene, while the scene and camera move:
 //   slots     share of the stroke pool in use, by layer (broad / medium / fine / finest)
@@ -19,6 +23,7 @@
 //   bare      share of the picture where strokes cover less than half, in the last frame and the worst of eight
 //   slide     0 = paint texture moves with the surface, 1 = it stays put on the screen
 //   follows   how closely the paint on a surface matches itself four frames earlier, 1 = unchanged
+//   turning   slide and follows again, while the camera turns on the spot instead of swinging round the scene
 //   motion    with `--given picture` or `depth`: how far the motion found is from the truth, in pixels
 //   slip      how far strokes on moving, rigid parts point from where the surface carried them, in degrees after 1/6 s:
 //             the median, the worst tenth, and the share that swapped ends. The camera is still. Ballroom shows it best.
@@ -38,6 +43,8 @@ const { values: arg } = parseArgs({
     set: { type: 'string', default: '' },
     view: { type: 'string', default: 'strokes' },
     given: { type: 'string', default: 'scene' },
+    effects: { type: 'boolean', default: false },
+    quality: { type: 'string', default: '5' },
     width: { type: 'string', default: '640' },
     height: { type: 'string', default: '360' },
   },
@@ -50,41 +57,51 @@ mkdirSync(arg.out, { recursive: true });
 
 const server = await createServer({ root, logLevel: 'error', server: { port: 0, host: 'localhost' } });
 await server.listen();
-const browser = await chromium.launch({
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
-});
-
 async function capture(scene) {
-  const page = await browser.newPage({ viewport: { width: 900, height: 500 } });
-  page.setDefaultTimeout(600_000);
-  page.on('pageerror', (e) => console.error(scene, e.message));
-  page.on('console', (m) => m.type() === 'error' && /shader|WebGL/i.test(m.text()) && console.error(scene, m.text()));
-  await page.goto(`http://localhost:${server.httpServer.address().port}/`);
-  await page.waitForFunction(() => window.lab);
-  const result = await page.evaluate(measure, {
-    scene,
-    style: arg.style,
-    set: Object.fromEntries(arg.set.split(',').filter(Boolean).map((x) => [x.split('=')[0], +x.split('=')[1]])),
-    size: arg.size ? +arg.size : null,
-    view: arg.view,
-    given: arg.given,
-    width: +arg.width,
-    height: +arg.height,
+  // A browser of its own, because all pages of one share a single thread for WebGL.
+  const browser = await chromium.launch({
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   });
-  await page.close();
-  const { shots, ...numbers } = result;
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 500 } });
+    page.setDefaultTimeout(600_000);
+    page.on('pageerror', (e) => console.error(scene, e.message));
+    page.on('console', (m) => m.type() === 'error' && /shader|WebGL/i.test(m.text()) && console.error(scene, m.text()));
+    await page.goto(`http://localhost:${server.httpServer.address().port}/`);
+    await page.waitForFunction(() => window.lab);
+    return await page.evaluate(measure, {
+      scene,
+      style: arg.style,
+      set: Object.fromEntries(arg.set.split(',').filter(Boolean).map((x) => [x.split('=')[0], +x.split('=')[1]])),
+      size: arg.size ? +arg.size : null,
+      view: arg.view,
+      given: arg.given,
+      effects: arg.effects,
+      quality: +arg.quality,
+      width: +arg.width,
+      height: +arg.height,
+    });
+  } finally {
+    await browser.close();
+  }
+}
+
+async function captureAndSave(scene) {
+  const { shots, ...numbers } = await capture(scene);
   for (const [name, url] of Object.entries(shots))
     writeFileSync(`${arg.out}/${scene}-${name}.png`, Buffer.from(url.split(',')[1], 'base64'));
   console.log(JSON.stringify({ scene, ...numbers })); // as each finishes, since software rendering is slow
 }
 
 // Runs in the page.
-async function measure({ scene, style, size, set, view, given, width, height }) {
+async function measure({ scene, style, size, set, view, given, effects, quality, width, height }) {
   const { lab } = window,
-    { renderer, painter, camera, ctl, st, THREE } = lab;
+    { renderer, painter, camera, ctl, st, THREE } = lab,
+    ids = painter.surfaces?.ids ?? painter.ids; // an older checkout keeps them in the painter itself
   lab.hold(true);
   await new Promise((r) => setTimeout(r, 200)); // let the page's own resize settle first
   st.view = view;
+  lab.setLevel?.(5 - quality); // the page may have lowered it by itself, and an older checkout has none
   document.getElementById('style-' + style).click();
   // An older checkout has no ready-made models.
   if (lab.pickModel && document.getElementById('model-' + scene)) await lab.pickModel(scene);
@@ -95,6 +112,15 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
   painter.setSize(width, height);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+
+  if (effects) {
+    const { Effects } = await import('/src/effects.ts'),
+      page = new Effects(renderer, painter, lab.cur.scene, camera, camera.position.distanceTo(ctl.target));
+    painter.render = (scene, camera, dt) =>
+      page.render(dt, true, () => {
+        if (painter.wanted) painter.plain = renderer.domElement.toDataURL('image/png'); // before it is painted
+      });
+  }
 
   let blinkers = null;
   if (given !== 'scene') {
@@ -193,7 +219,9 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
     };
   }
   for (let i = 0; i < 4; i++) {
+    painter.wanted = i === 0;
     lab.tick(1 / 24);
+    if (painter.plain && !i) out.shots['plain-a'] = painter.plain;
     if (i % 3 === 0) out.shots['moving-' + (i ? 'b' : 'a')] = shot();
   }
 
@@ -216,39 +244,44 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
     view3.elements[5] /= 1.07;
     return { w, h, detail, pos: read(painter.gRT), VP: view3.multiply(camera.matrixWorldInverse) };
   };
-  lab.tick(1 / 24);
-  const a = snapshot();
-  for (let i = 0; i < 4; i++) {
-    camera.position.sub(ctl.target).applyAxisAngle(camera.up, 0.015).add(ctl.target);
+  const swing = (move) => {
     lab.tick(1 / 24);
-  }
-  const b = snapshot(),
-    v = new THREE.Vector3(),
-    corr = [0, 0, 0, 0]; // with surface: ab, aa; fixed on screen: ab, aa
-  let bb = 0;
-  for (let y = 0; y < b.h; y++)
-    for (let x = 0; x < b.w; x++) {
-      const i = y * b.w + x;
-      if (b.pos[i * 4 + 3] < 0.5) continue;
-      v.fromArray(b.pos, i * 4);
-      const near = v.distanceTo(camera.position) * 0.01;
-      const s = v.clone().applyMatrix4(a.VP),
-        ax = Math.floor((s.x * 0.5 + 0.5) * a.w),
-        ay = Math.floor((s.y * 0.5 + 0.5) * a.h),
-        j = ay * a.w + ax;
-      if (ax < 0 || ay < 0 || ax >= a.w || ay >= a.h || Math.hypot(ax - x, ay - y) < 4) continue;
-      if (v.distanceTo(new THREE.Vector3().fromArray(a.pos, j * 4)) > near) continue; // was hidden before
-      const d = b.detail[i];
-      corr[0] += d * a.detail[j];
-      corr[1] += a.detail[j] ** 2;
-      corr[2] += d * a.detail[i];
-      corr[3] += a.detail[i] ** 2;
-      bb += d * d;
+    const a = snapshot();
+    for (let i = 0; i < 4; i++) {
+      move();
+      lab.tick(1 / 24);
     }
-  const surface = Math.max(0, corr[0] / Math.sqrt(corr[1] * bb)),
-    screen = Math.max(0, corr[2] / Math.sqrt(corr[3] * bb));
-  out.slide = +(screen / (screen + surface)).toFixed(2);
-  out.follows = +surface.toFixed(2);
+    const b = snapshot(),
+      v = new THREE.Vector3(),
+      corr = [0, 0, 0, 0]; // with surface: ab, aa; fixed on screen: ab, aa
+    let bb = 0;
+    for (let y = 0; y < b.h; y++)
+      for (let x = 0; x < b.w; x++) {
+        const i = y * b.w + x;
+        if (b.pos[i * 4 + 3] < 0.5) continue;
+        v.fromArray(b.pos, i * 4);
+        const near = v.distanceTo(camera.position) * 0.01;
+        const s = v.clone().applyMatrix4(a.VP),
+          ax = Math.floor((s.x * 0.5 + 0.5) * a.w),
+          ay = Math.floor((s.y * 0.5 + 0.5) * a.h),
+          j = ay * a.w + ax;
+        if (ax < 0 || ay < 0 || ax >= a.w || ay >= a.h || Math.hypot(ax - x, ay - y) < 4) continue;
+        if (v.distanceTo(new THREE.Vector3().fromArray(a.pos, j * 4)) > near) continue; // was hidden before
+        const d = b.detail[i];
+        corr[0] += d * a.detail[j];
+        corr[1] += a.detail[j] ** 2;
+        corr[2] += d * a.detail[i];
+        corr[3] += a.detail[i] ** 2;
+        bb += d * d;
+      }
+    const surface = Math.max(0, corr[0] / Math.sqrt(corr[1] * bb)),
+      screen = Math.max(0, corr[2] / Math.sqrt(corr[3] * bb));
+    return { slide: +(screen / (screen + surface)).toFixed(2), follows: +surface.toFixed(2) };
+  };
+  Object.assign(
+    out,
+    swing(() => camera.position.sub(ctl.target).applyAxisAngle(camera.up, 0.015).add(ctl.target)),
+  );
 
   // Slip: let the scene move under a still camera, and see whether each stroke turned as its surface did.
   if (view === 'strokes') {
@@ -263,7 +296,7 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
     const look = () => {
       const poses = new Map();
       lab.cur.scene.traverse((o) => {
-        if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh) poses.set(painter.ids.get(o), o.matrixWorld.clone());
+        if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh) poses.set(ids.get(o), o.matrixWorld.clone());
       });
       const [life, seed, dir] = [0, 1, 2].map((k) => read(painter.state[0], k));
       const pos = read(painter.gRT),
@@ -334,12 +367,15 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
     if (off.length)
       out.slip = `${off[off.length >> 1].toFixed(1)} worst tenth ${off[Math.floor(off.length * 0.9)].toFixed(1)} swapped ${((swapped / off.length) * 100).toFixed(1)}%`;
   }
+
+  // The same while the camera turns on the spot, as in a first-person game.
+  st.play = false;
+  out.turning = swing(() => ctl.target.sub(camera.position).applyAxisAngle(camera.up, 0.02).add(camera.position));
   return out;
 }
 
 try {
-  await Promise.all(arg.scenes.split(',').map(capture));
+  await Promise.all(arg.scenes.split(',').map(captureAndSave));
 } finally {
-  await browser.close();
   await server.close();
 }
