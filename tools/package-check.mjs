@@ -22,7 +22,7 @@ const root = resolve(fileURLToPath(import.meta.url), '../..'),
 
 // Runs in the page, after `window.THREE` and `window.Painterly` are there.
 async function check() {
-  const { THREE, Painterly } = window,
+  const { THREE, Painterly, Composer, RenderPass, ShaderPass, OutputPass } = window,
     problems = [],
     expect = (ok, what) => ok || problems.push(what);
 
@@ -199,6 +199,55 @@ async function check() {
   target.dispose();
   expect(gl.getError() === 0, 'WebGL reported an error');
 
+  // Drawn in several steps, with effects: the scene behind them must be found, and the colors must be those after them.
+  const composer = new Composer(renderer),
+    dim = new ShaderPass({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader:
+        'uniform sampler2D tDiffuse; varying vec2 at; void main() { gl_FragColor = vec4(texture2D(tDiffuse, at).rgb * vec3(0.4, 0.4, 1.0), 1.0); }',
+    });
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(dim);
+  composer.addPass(new OutputPass());
+  composer.render();
+  const stepped = average(),
+    kept0 = state();
+  painterly.repaint();
+  Object.assign(painterly.settings, { warm: 0, canvas: 0, relief: 0, sat: 1, vary: 0 });
+  for (let i = 0; i < 15; i++) painterly.paint(() => composer.render(), 0.1);
+  const steppedPainted = average();
+  numbers.steps = { original: stepped.map(Math.round), painted: steppedPainted.map(Math.round) };
+  expect(steppedPainted.every((v, i) => Math.abs(v - stepped[i]) < 8), 'colors differ from what several steps gave');
+  expect(!painterly.blind, 'the scene behind several steps was not found');
+  expect(state() === kept0, 'painting several steps changed the renderer, camera or scene');
+  composer.dispose();
+  dim.dispose();
+  // Two views side by side have no one camera, so only the picture is left to paint from.
+  const views = () => {
+    renderer.setScissorTest(true);
+    for (const x of [0, 80]) {
+      renderer.setViewport(x, 0, 80, 90);
+      renderer.setScissor(x, 0, 80, 90);
+      renderer.render(scene, camera);
+    }
+  };
+  views();
+  const split = average(),
+    kept1 = state();
+  for (let i = 0; i < 15; i++) painterly.paint(views, 0.1);
+  const splitPainted = average();
+  numbers.views = { original: split.map(Math.round), painted: splitPainted.map(Math.round) };
+  expect(splitPainted.every((v, i) => Math.abs(v - split[i]) < 8), 'colors differ from two views side by side');
+  expect(painterly.blind, 'two views were taken for one');
+  expect(state() === kept1 && renderer.getViewport(new THREE.Vector4()).x === 80, 'the viewport was changed');
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, 160, 90);
+  painterly.setStyle('Dabs');
+  Object.assign(painterly.settings, { warm: 0.5, canvas: 0.5 });
+  paint(painterly, 1);
+  expect(!painterly.blind && gl.getError() === 0, 'going back to one scene failed');
+
   // A lost context comes back empty.
   paint(painterly, 15);
   const kept = average();
@@ -237,6 +286,15 @@ async function check() {
     painterly.settings.size = 0.6;
     other.setSize(220, 150);
     paint(painterly, 3);
+    painterly.paint(() => other.render(scene, camera), 0.1);
+    painterly.paint(() => {
+      for (const x of [0, 110]) {
+        other.setViewport(x, 0, 110, 150);
+        other.render(scene, camera);
+      }
+    }, 0.1);
+    other.setViewport(0, 0, 220, 150);
+    expect(painterly.blind, 'two views were taken for one');
     if (quality === 'full') numbers.gpu.push(count());
     painterly.dispose();
     numbers.gpu.push(count());
@@ -305,7 +363,12 @@ try {
     writeFileSync(join(app, 'check.html'), '<!doctype html><script type="module" src="./check.js"></script>');
     writeFileSync(
       join(app, 'check.js'),
-      `import * as THREE from 'three'; import { Painterly } from 'pjx-painterly'; Object.assign(window, { THREE, Painterly });`,
+      `import * as THREE from 'three'; import { Painterly } from 'pjx-painterly';
+import { EffectComposer as Composer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+Object.assign(window, { THREE, Painterly, Composer, RenderPass, ShaderPass, OutputPass });`,
     );
   }
   await Promise.all(versions.map(tryOut));

@@ -508,12 +508,47 @@ What stays unfixed:
 - **Thousands of tiny shapes spun by a shader** (buffergeometry_instancing) went from no bare canvas to 11%. The colors are far closer, but strokes cannot follow a motion that three.js does not know.
 - **Large birds flown by a shader** (gpgpu_birds_gltf) leave a patch of bare canvas behind them, 1.0% of the picture against none. Before, that place was covered by smeared paint.
 - **Strokes on sprites are replaced more often** (stay went from 96 to 87%), because they now ride the sprites instead of the background.
-- **Pages that draw in several steps**, such as with effects or outlines, are not painted properly. `Painterly` replaces one `render` call.
+- **Pages that draw in several steps**, such as with effects or outlines, were not painted properly. They now are; see "Pages that draw in several steps".
 - **Lines and wireframes** have no surface. They are painted on what is behind them.
 - **Not tried:** WebGPU scenes, Firefox and Safari (borrowing depends on reading shaders back from the browser), scenes with thousands of separate meshes, and pages whose files come from hosts this machine could not reach.
 - **Frame time has not been measured.** Scenes with ordinary materials do slightly more work on the processor for each object. Borrowed shaders and transparent canvases add work on the GPU.
 
 `tools/package-check.mjs` passes with three.js 0.180 and 0.188, now also with an orthographic camera, a transparent canvas and custom shaders. Colors there match the unpainted scene within 1 level. 0.184 was not run again.
+
+## Pages that draw in several steps
+
+28 December 2026. Glow, blur by distance, outlines and the like come from drawing the scene into a texture and filtering that. `Painterly.render` replaces one `render` call, so it had two bad choices: paint the scene and lose the effects, or not paint at all.
+
+`Painterly.paint(() => composer.render())` lets the page draw as usual, finds out on the way which of its steps was the scene, and paints the finished picture with that scene's surfaces. Nothing about the page has to be given. "How the renderer works" says how the scene is found.
+
+39 of three.js r180's example pages, untouched, with `tools/examples.mjs` (Dabs, 480 x 270). Numbers are averages; "color" and "stay" are as in "Unfamiliar scenes".
+
+| Painted from | Pages | Bare canvas | Color | Stay |
+|---|---|---|---|---|
+| The finished picture and its scene | @P | @PB | @PO | @PS |
+| The finished picture alone | @Q | @QB | @QO | @QS |
+| One `render` call, as before | 1 | 0% | 4.4 | 98% |
+
+- All 26 effect pages (`webgl_postprocessing*`) that draw in several steps work, among them bloom on chosen objects only, blur by distance, outlines, ambient occlusion, reflections, pixelation and halftone dots.
+- Views side by side, such as webgl_multiple_views, have no one camera and are painted from the picture alone.
+
+Does the paint still hold to its surfaces? Ballroom and Valley with blur by distance and glow, `tools/capture.mjs --effects`, Dabs, 480 x 270:
+
+| | Bare canvas | Layers | Follows | Slide | Usual slip / worst tenth |
+|---|---|---|---|---|---|
+@T
+
+- Yes: with effects it holds as well as without, and much better than from the picture alone.
+
+What stays unfixed:
+
+- **A fade between two scenes** (webgl_postprocessing_transition) follows only one of them, so colors in the other are off (12.9).
+- **Pictures that move on a surface**, such as the live texture in webgl_rtt (16.8), are ahead of their paint, because strokes take a moment to change color. This is not new.
+- **Several scenes at once** share one depth. If the page puts a second scene on top of a first by clearing the depth between them, paint may follow the hidden one.
+- **The margin** round the picture has mirrored colors, so a stroke that enters at an edge can have a slightly wrong color at first.
+- **Very small text and dots** drawn by an effect blur, as they do anywhere.
+- **Frame time has not been measured.** The page's own steps cost what they did. Painting adds a copy of the canvas, but skips drawing the scene once more with smoothing. The lab's speed test now has two lines for it, "with effects" and "with effects, not painted". Their difference is what painting costs.
+- Not tried: real GPUs, Firefox, Safari, and effects from other libraries, such as pmndrs/postprocessing.
 
 ## Ideas, not yet tried
 

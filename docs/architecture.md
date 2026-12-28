@@ -134,7 +134,7 @@ Styles that use none of the first three, or `body`, compile without that code (`
 
 ## Using it elsewhere
 
-- `Painterly` (`src/painterly.ts`) is what other projects use, and `src/index.ts` is all they can import. It wraps `Painter` with the size, the time between frames, `AutoQuality` and the renderer's own tone mapping. The lab pages use `Painter` directly, for its views and tests.
+- `Painterly` (`src/painterly.ts`) is what other projects use, and `src/index.ts` is all they can import. It wraps `Painter`, and `FrameReader` where `paint` finds no scene, with the size, the time between frames, `AutoQuality` and the renderer's own tone mapping. The lab pages use `Painter` directly, for its views and tests.
 - `npm run build:lib` makes `lib/`: one module with three.js left out, and types. `prepare` runs it, so it also works when npm installs the repository from git. Imports inside the package end in `.js`, so that the types resolve in any project.
 - `tools/package-check.mjs` packs it, installs it with `examples/minimal` in an outside folder and tries it. Run it after changing `Painterly`, what `Painter` creates or restores, or the packaging.
 - `scale` 0 is judged from the first frame after `repaint`: the median distance of what the camera sees. In ten lab scenes that was 0.8 to 1.9 times the value set by hand.
@@ -143,7 +143,7 @@ Styles that use none of the first three, or `body`, compile without that code (`
 - `Painter` has its own tone mapping, which the lab pages use. `followTone` takes the canvas's colors instead; see "Finding surfaces in any scene".
 - A see-through material with its own shader counts as an effect if it leaves no depth. Otherwise the alpha it writes decides.
 - `dispose()` must free anything new that `Painter` makes: targets in `rts`, materials returned by `makeMaterials`, and geometries. The surface pass keeps copies of bones, instances, vertices and borrowed shaders, which go when what they came from is disposed of.
-- `FrameReader`, `Blinkers` and `OutsidePainter` have no `dispose()` yet, and are not part of the package.
+- `Blinkers` and `OutsidePainter` have no `dispose()` yet, and are not part of the package.
 
 ## Painting a finished picture
 
@@ -157,10 +157,20 @@ There is no sky: everything has id 1. The slow flow in quiet areas is fixed to t
 
 `Blinkers` cuts a real scene down to picture, depth or motion as a `painter.filter`, for comparisons. `src/outside.ts` gets a shared window, video or picture and paints it. The lab page uses it for "Paint a window or screen", and `frames.html` (`src/frames.ts`) also takes videos and compares what each input adds.
 
+## Painting a page that draws in several steps
+
+With effects, the finished picture is no longer what one `renderer.render` call gives. `Painterly.paint(draw)` lets the page draw as usual, and then:
+
+1. **Finds the scene.** `Steps` (`src/steps.ts`) swaps `renderer.render` while `draw` runs, and notes each call. It leaves out calls from within a draw (mirrors), filters (one or two triangles without perspective), cameras that do not have the shape of the canvas, and draws into a part of it. Of the same scene and camera it takes the fullest drawing without an override material, and the last of several alike. The camera that sees the most wins, one with perspective first, and all scenes drawn with it count.
+2. **Reads its surfaces** with `Painter.look`, right after the page drew the scene. Later the page may have moved things on already. Which call that is comes from the last frame, so in the first one, or after a change, it reads them once `draw` is done.
+3. **Copies the canvas** and paints over it with `Painter.paintOver`. The page's picture has no margin, so the edges are mirrored to fill it, as for a finished picture. The surfaces do have one.
+
+If no scene is left, or it went into a texture that was then shown smaller than the canvas, `FrameReader` paints from the picture alone. The two ways keep strokes in different spaces, so a change between them starts from a blank canvas. To avoid flicker it goes back only after 10 frames with a scene.
+
 ## Measuring
 
 - `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most. `src/speed-report.ts` shows the results in the panel and copies them as Markdown.
-- `tools/examples.mjs` paints three.js's own example pages, untouched, from a checkout of three.js. Use it after changing `src/surfaces.ts` or the way a frame is drawn. A page that draws in several steps shows 0 frames.
+- `tools/examples.mjs` paints three.js's own example pages, untouched, from a checkout of three.js. Use it after changing `src/surfaces.ts` or the way a frame is drawn. It wraps pages that draw in several steps in `Painterly.paint`. `--as page` does so for all, and `--as picture` hides the scene.
 - `tools/quality.mjs` runs the automatic quality against made-up devices, in a second and without painting. Use it after changing `src/quality.ts`. `COST` in it is a guess until the levels are timed on real GPUs.
 - `tools/capture.mjs` paints fixed scenes in a headless browser, saves pictures, and prints coverage, stroke counts and the slide score. It counts `layers` with `skipHidden` at 0. It rewrites shader text to measure bare canvas, so it can break when the last lines of `mUnder` or `mStroke` change.
 

@@ -551,8 +551,14 @@ export class Surfaces {
     return mat;
   }
 
-  /** Position, normal and motion of every visible surface, into the three textures of `target`. */
-  draw(scene: THREE.Scene, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, target: Target): void {
+  /** Position, normal and motion of every visible surface, into the three textures of `target`. `first` is false for a scene that
+   *  joins the one before it. */
+  draw(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+    target: Target,
+    first = true,
+  ): void {
     const r = this.r,
       { mats, none, shared } = this,
       u = mats.plain.uniforms,
@@ -742,7 +748,7 @@ export class Surfaces {
       r.shadowMap.autoUpdate = false;
       r.setRenderTarget(target);
       r.setClearColor(0, 0);
-      r.clear();
+      if (first) r.clear();
       r.render(scene, camera);
       // Glass and the like, over the same depths.
       if (clears.length && r.extensions.has('EXT_float_blend')) {

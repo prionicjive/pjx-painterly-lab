@@ -5,8 +5,8 @@
 //   depth    is a flat sheet facing the camera, unless the game supplies it.
 // Both are given in the camera's own space, so nothing about the camera needs to be known.
 import * as THREE from 'three';
-import type { PassTimer } from './gpu-timer';
-import { OVER, pass, type Frame } from './painter';
+import type { PassTimer } from './gpu-timer.js';
+import { OVER, pass, type Frame } from './painter.js';
 
 type Target = THREE.WebGLRenderTarget;
 
@@ -169,10 +169,21 @@ export class FrameReader {
     this.started = false;
   }
 
-  private fit(w: number, h: number): void {
-    if (this.w === w && this.h === h) return;
+  private free(): void {
     if (this.w)
       for (const t of [...this.pictures, ...this.depths, ...this.levels.flat(), this.last, this.surface]) t.dispose();
+  }
+  /** Free everything it keeps on the GPU. Do not use it afterwards. */
+  dispose(): void {
+    this.free();
+    this.w = 0;
+    for (const m of [this.mTake, this.mKeep, this.mMatch, this.mSpread, this.mLift]) m.dispose();
+    this.quad.geometry.dispose();
+  }
+
+  private fit(w: number, h: number): void {
+    if (this.w === w && this.h === h) return;
+    this.free();
     this.w = w;
     this.h = h;
     this.started = false;

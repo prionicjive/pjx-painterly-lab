@@ -8,7 +8,9 @@
 //
 // The clock is stepped, so two versions paint the same moments. For each page it saves `<page>.jpg`: the plain picture, the
 // painting at that moment, and the plain picture and painting 1/4 s later. Printed for each page:
-//   frames    how many the painter painted. 0 = the page draws in a way that `Painterly` does not take over
+//   way       how it was painted. scene = in place of the page's one `render`; page = everything the page draws, with
+//             `Painterly.paint`; picture = the same, but no scene was found, so from the finished picture alone
+//   frames    how many the painter painted. 0 = nothing was drawn on the canvas
 //   bare      share of the picture where strokes cover less than half
 //   off       how far the painting's colors are from the page's own, averaged over 16 x 16 pixels, in levels of 255
 //   stay      share of strokes that live on for 1/6 s. Low = they lose their surface, or do not follow it
@@ -30,8 +32,12 @@ const { values: arg } = parseArgs({
         'webgl_animation_keyframes,webgl_animation_skinning_morph,webgl_batch_lod_bvh,webgl_buffergeometry,' +
         'webgl_camera,webgl_clipping,webgl_geometry_terrain,webgl_instancing_dynamic,webgl_lights_hemisphere,' +
         'webgl_materials_displacementmap,webgl_morphtargets_horse,webgl_points_waves,webgl_shaders_ocean,' +
-        'webgl_shadowmap,webgl_sprites,webgl_water',
+        'webgl_shadowmap,webgl_sprites,webgl_water,' +
+        // These draw in several steps.
+        'webgl_postprocessing,webgl_postprocessing_unreal_bloom_selective,webgl_postprocessing_dof,' +
+        'webgl_postprocessing_outline,webgl_postprocessing_gtao,webgl_postprocessing_masking,webgl_multiple_views',
     },
+    as: { type: 'string', default: 'auto' }, // the way to paint: scene, page, picture, or auto = page if it draws in several steps
     style: { type: 'string', default: 'Dabs' },
     width: { type: 'string', default: '480' },
     height: { type: 'string', default: '270' },
@@ -81,7 +87,7 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, 'localhost', r));
 
 // Runs in the page before anything else.
-function setUp({ style, width, height }) {
+function setUp({ style, width, height, as }) {
   let now = 1000,
     queue = new Map(),
     next = 1;
@@ -101,19 +107,50 @@ function setUp({ style, width, height }) {
     camera: null,
     shots: null,
     dt: 0,
+    whole: as === 'page' || as === 'picture', // paint all the page draws, not one `render`
+    calls: 0, // of `render` in this step, by the page itself
+    deep: 0,
     onDemand: false, // some pages draw only when something changes
     step(ms) {
       now += ms;
       wild.dt = ms / 1000;
       const run = [...queue.values()];
       queue = new Map();
-      for (const f of run)
-        try {
-          f(now);
-        } catch (e) {
-          console.error(String(e)); // some pages draw before they have loaded
-        }
-      if (wild.onDemand) dispatchEvent(new Event('resize'));
+      wild.calls = 0;
+      const draw = () => {
+        for (const f of run)
+          try {
+            f(now);
+          } catch (e) {
+            console.error(String(e)); // some pages draw before they have loaded
+          }
+        if (wild.onDemand) dispatchEvent(new Event('resize'));
+      };
+      if (wild.paint && wild.whole && wild.renderer) wild.page(draw);
+      else draw();
+      if (as === 'auto' && wild.calls > 1) wild.whole = true;
+    },
+    make(renderer) {
+      wild.painterly ??= new wild.Painterly(renderer, { style, quality: 'full' });
+      return wild.painterly;
+    },
+    page(draw) {
+      const { renderer, shots } = wild,
+        canvas = renderer.domElement,
+        painterly = wild.make(renderer);
+      if (as === 'picture') painterly.steps ??= { watch: (f) => (f(), { drawn: true, found: false }) };
+      painterly.paint(() => {
+        draw();
+        if (!shots) return;
+        renderer.setRenderTarget(null);
+        shots.push(canvas.toDataURL('image/png'));
+        wild.plain = wild.pixels(renderer);
+      }, wild.dt);
+      if (shots) {
+        shots.push(canvas.toDataURL('image/png'));
+        wild.painted = wild.pixels(renderer);
+      }
+      if (wild.calls) wild.frames++;
     },
     pixels(renderer) {
       const gl = renderer.getContext(),
@@ -123,13 +160,31 @@ function setUp({ style, width, height }) {
       return { w, h, px };
     },
     render(renderer, plain, scene, camera) {
+      if (!wild.busy && !wild.deep) {
+        wild.calls++;
+        wild.renderer = renderer;
+      }
+      if (wild.whole) {
+        wild.deep++; // a mirror draws from within a draw
+        try {
+          return plain(scene, camera);
+        } finally {
+          wild.deep--;
+        }
+      }
       const own = !wild.busy && !renderer.getRenderTarget() && (camera.isPerspectiveCamera || (camera.isOrthographicCamera && scene.isScene && !scene.children[0]?.material?.uniforms?.tDiffuse)) && !renderer.getScissorTest();
-      if (!own || !wild.paint || (wild.camera && wild.camera !== camera)) return plain(scene, camera);
+      if (!own || !wild.paint || (wild.camera && wild.camera !== camera)) {
+        wild.deep++;
+        try {
+          return plain(scene, camera);
+        } finally {
+          wild.deep--;
+        }
+      }
       wild.busy = true;
       try {
-        wild.renderer = renderer;
         wild.camera = camera; // not what a page draws on top, such as buttons
-        wild.painterly ??= new wild.Painterly(renderer, { style, quality: 'full' });
+        wild.make(renderer);
         const canvas = renderer.domElement;
         if (wild.shots) {
           plain(scene, camera);
@@ -194,7 +249,7 @@ async function measure({ seconds, film }) {
     off = 0,
     cells = 0;
   for (let i = 3; i < paint.length; i += 4) {
-    if (px8[i] < 128) continue; // a transparent canvas, where only the page behind it shows
+    if (!wild.painterly.blind && px8[i] < 128) continue; // a transparent canvas, where only the page behind it shows
     full++;
     if (paint[i] <= 0.5) bare++;
   }
@@ -229,6 +284,7 @@ async function measure({ seconds, film }) {
     if (i % 5 === 0) await pause();
   }
   return {
+    way: !wild.whole ? 'scene' : wild.painterly.blind ? 'picture' : 'page',
     film: frames,
     frames: wild.frames,
     bare: +((bare / full) * 100).toFixed(1),
@@ -259,10 +315,11 @@ async function paint(name) {
     page.setDefaultTimeout(400_000);
     page.on('pageerror', (e) => heard(e.message));
     page.on('console', (m) => ['error', 'warning'].includes(m.type()) && heard(m.text()));
-    await page.addInitScript(setUp, { style: arg.style, width: +arg.width, height: +arg.height });
+    await page.addInitScript(setUp, { style: arg.style, width: +arg.width, height: +arg.height, as: arg.as });
     await page.goto(`http://localhost:${server.address().port}/examples/${name}.html`);
     await page.waitForLoadState('networkidle', { timeout: 60_000 }).catch(() => heard('still loading'));
     await page.evaluate(async () => {
+      document.querySelector('#startButton')?.click();
       for (let i = 0; i < 6; i++) {
         window.wild.step(1);
         await new Promise((r) => setTimeout(r, 150)); // decoding goes on after the network is quiet
@@ -271,7 +328,7 @@ async function paint(name) {
     await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
     const { shots, film = [], ...numbers } = await Promise.race([
       page.evaluate(measure, { seconds: +arg.seconds, film: +arg.film }),
-      new Promise((_, no) => setTimeout(() => no(new Error('took over 6 minutes')), 360_000)),
+      new Promise((_, no) => setTimeout(() => no(new Error('took over 6 minutes')), 360_000).unref()),
     ]);
     if (shots.length) await sheet(browser, shots, `${arg.out}/${name}.jpg`);
     if (film.length) mkdirSync(`${arg.out}/${name}`, { recursive: true });

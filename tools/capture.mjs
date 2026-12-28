@@ -13,6 +13,9 @@
 // `--given` hides the scene from the painter: `picture` leaves only the finished picture, `depth` adds its depth, and
 // `motion` adds both depth and motion. `scene`, the default, hides nothing.
 //
+// `--effects` draws the scene in several steps, with glow and blur by distance, as a page with an `EffectComposer` would, and
+// paints over the result the way `Painterly.paint` does.
+//
 // Printed for each scene, while the scene and camera move:
 //   slots     share of the stroke pool in use, by layer (broad / medium / fine / finest)
 //   strokes   how many are alive
@@ -39,6 +42,7 @@ const { values: arg } = parseArgs({
     set: { type: 'string', default: '' },
     view: { type: 'string', default: 'strokes' },
     given: { type: 'string', default: 'scene' },
+    effects: { type: 'boolean', default: false },
     quality: { type: 'string', default: '5' },
     width: { type: 'string', default: '640' },
     height: { type: 'string', default: '360' },
@@ -71,6 +75,7 @@ async function capture(scene) {
       size: arg.size ? +arg.size : null,
       view: arg.view,
       given: arg.given,
+      effects: arg.effects,
       quality: +arg.quality,
       width: +arg.width,
       height: +arg.height,
@@ -88,7 +93,7 @@ async function captureAndSave(scene) {
 }
 
 // Runs in the page.
-async function measure({ scene, style, size, set, view, given, quality, width, height }) {
+async function measure({ scene, style, size, set, view, given, effects, quality, width, height }) {
   const { lab } = window,
     { renderer, painter, camera, ctl, st, THREE } = lab,
     ids = painter.surfaces?.ids ?? painter.ids; // an older checkout keeps them in the painter itself
@@ -106,6 +111,15 @@ async function measure({ scene, style, size, set, view, given, quality, width, h
   painter.setSize(width, height);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+
+  if (effects) {
+    const { Effects } = await import('/src/effects.ts'),
+      page = new Effects(renderer, painter, lab.cur.scene, camera, camera.position.distanceTo(ctl.target));
+    painter.render = (scene, camera, dt) =>
+      page.render(dt, true, () => {
+        if (painter.wanted) painter.plain = renderer.domElement.toDataURL('image/png'); // before it is painted
+      });
+  }
 
   let blinkers = null;
   if (given !== 'scene') {
@@ -204,7 +218,9 @@ async function measure({ scene, style, size, set, view, given, quality, width, h
     };
   }
   for (let i = 0; i < 4; i++) {
+    painter.wanted = i === 0;
     lab.tick(1 / 24);
+    if (painter.plain && !i) out.shots['plain-a'] = painter.plain;
     if (i % 3 === 0) out.shots['moving-' + (i ? 'b' : 'a')] = shot();
   }
 

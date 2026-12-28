@@ -8,6 +8,7 @@ import { GpuTimer } from './gpu-timer';
 import { FrameReader } from './frame-reader';
 import { AutoQuality, FIXED, firstLevel, LEVELS, QUALITY_NAMES, type QualityName } from './quality';
 import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
+import { Effects } from './effects';
 import { showReport } from './speed-report';
 import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
@@ -417,6 +418,8 @@ function start(): void {
     if (st.view === 'scene') setLevel(0);
     else setLevel(st.quality === 'auto' ? auto.step(ms, painter.settling) : FIXED[st.quality]);
   }
+  /** Set only by the speed test, to draw as a page with effects would. */
+  let effects: { page: Effects; paint: boolean } | null = null;
   function tick(dt: number) {
     if (shared) {
       if (!manual && shared.reshaped()) size();
@@ -436,7 +439,8 @@ function start(): void {
       camera.position.copy(ctl.target).add(v);
     }
     ctl.update();
-    painter.render(cur.scene, camera, dt, st.view, st.split);
+    if (effects) effects.page.render(dt, effects.paint);
+    else painter.render(cur.scene, camera, dt, st.view, st.split);
   }
   const finish = () => {
     const gl = renderer.getContext();
@@ -507,16 +511,26 @@ function start(): void {
           : { group: 'Styles, in Ballroom', label: style }),
       split: !name,
       setup() {
+        plain();
         st.view = 'strokes';
         painter.samples = samples;
         painter.skipHidden = skipHidden;
         painter.setSize(width, height);
         setLevel(0);
         applyStyle(style);
-        change();
         start();
+        change();
       },
     });
+    const plain = () => {
+      effects?.page.dispose();
+      effects = null;
+    };
+    // A page that draws in several steps. The two take the same steps, so their difference is what painting costs.
+    const withEffects = (paint: boolean) => () => {
+      const focus = camera.position.distanceTo(ctl.target);
+      effects = { page: new Effects(renderer, painter, cur.scene, camera, focus), paint };
+    };
     const one = (scene: SceneName, style: StyleName, name?: string, change?: () => void) =>
       timed(NAMES[scene], () => pickScene(scene), style, name, change);
     button.disabled = $<HTMLButtonElement>('share').disabled = manual = true;
@@ -557,6 +571,8 @@ function start(): void {
           }),
           // The same scene with one thing changed at a time, to show what costs the most.
           one('dancers', 'Dabs', 'not painted', () => (st.view = 'scene')),
+          one('dancers', 'Dabs', 'with effects', withEffects(true)),
+          one('dancers', 'Dabs', 'with effects, not painted', withEffects(false)),
           one('dancers', 'Dabs', 'no smoothing', () => {
             painter.samples = 0;
             painter.setSize(width, height);
@@ -592,6 +608,7 @@ function start(): void {
     } catch (e) {
       out.textContent = (e as Error).message;
     }
+    plain();
     painter.timer = null;
     painter.samples = samples;
     painter.skipHidden = skipHidden;

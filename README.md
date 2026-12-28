@@ -14,6 +14,7 @@ npm run check    # what to run before pushing
 
 - `src/surfaces.ts`: finds the surfaces of any scene and how they moved.
 - `src/painter.ts`: the renderer. It reads only colour, world position, normal and surface motion, so scenes need no setup.
+- `src/steps.ts`: finds the scene behind a picture that a page draws in several steps.
 - `src/painterly.ts`, `src/index.ts`: what other projects import. It wraps the painter and looks after size, timing and quality.
 - `src/frame-reader.ts`: paints from a finished picture instead of a scene, by finding its motion.
 - `src/outside.ts`: shared windows, videos and pictures from outside three.js, for both pages.
@@ -50,12 +51,19 @@ renderer.setAnimationLoop(() => {
 });
 ```
 
+If your page draws in several steps, such as effects from an `EffectComposer`, outlines, or several scenes, wrap all of them instead:
+
+```ts
+painterly.paint(() => composer.render());
+```
+
 That is all it needs. It follows the canvas size, pixel ratio, tone mapping and exposure of your renderer, and lowers its quality on slower devices. [examples/minimal](examples/minimal) is a whole project to copy.
 
 | | |
 |---|---|
 | `new Painterly(renderer, options)` | `style`: a name or your own `BrushStyle` (`Dabs`). `quality`: `auto`, `full`, `medium` or `low` (`auto`). `maxPixels`: the most to paint at full quality (2.1 million). Throws if the device cannot do it |
 | `render(scene, camera, seconds?)` | Paints one frame, on the canvas or into the current render target. Give `seconds` only to step at a fixed rate |
+| `paint(draw, seconds?)` | Runs `draw`, which draws one frame on the canvas in as many steps as it likes, and paints over the result. It finds the scene behind it by itself |
 | `setStyle(style)` | Dabs, Swirl, Knife, Dry, Sunlit, Blocks, Contour, Lamplit, or your own. `STYLES` has their settings, to start from |
 | `settings` | Every brush, color and canvas setting, live: `painterly.settings.size = 0.6` |
 | `quality` | Can be changed at any time |
@@ -66,6 +74,8 @@ Things to know:
 
 - Call it on every frame, even when nothing moves, because the canvas takes about 2 seconds to fill.
 - To stop painting for a while, just call `renderer.render` again.
+- With `paint`, everything drawn inside becomes paint. Draw labels and buttons after it to keep them sharp.
+- `paint` works on the canvas only, not in a render target, and not for pages that count on what the canvas held before.
 - Each painter remembers one view. For two views at once, make two.
 - Into a render target it writes finished display colors, so any later effects should not tone map or convert them again.
 - With a see-through canvas and no `scene.background`, the page behind it shows around what is painted.
@@ -74,7 +84,7 @@ Things to know:
 
 - When a custom vertex shader bends a surface, strokes stay on it but do not follow it sideways, as on flowing water. Fast bends replace them.
 - Lines, wireframes and points smaller than 3 pixels have no surface of their own, so their paint belongs to what is behind them.
-- It takes over one `renderer.render` call. If your page draws in several steps (`EffectComposer`, outline effects, views side by side), only the call you replace is painted.
+- `paint` follows the surfaces of one camera. Views side by side have several, so they are painted from the finished picture alone: stills look much the same, but paint can slip on plain areas as things move.
 - Paint on a see-through thing sits on what is behind it, so it moves with that.
 - Draco-compressed GLBs do not open.
 - It needs `WebGLRenderer`, not `WebGPURenderer`, and a `PerspectiveCamera` or `OrthographicCamera`.

@@ -372,12 +372,12 @@ function makeMaterials() {
   });
 
   const mResolve = pass(
-    `uniform sampler2D src; uniform float exposure; uniform bool see,shown;   // shown: these are display colours already
+    `uniform sampler2D src; uniform float exposure; uniform bool see,shown,margin;   // shown: these are display colours already. margin: it has none, so mirror its edges
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
-void main(){vec4 s=texture(src,uv);float a=see?clamp(s.a,0.,1.):1.;vec3 c=max(s.rgb,0.)/max(a,1e-3);
+void main(){vec2 q=uv;if(margin)q=1.-abs(1.-abs((uv-.5)*float(${OVER})+.5));vec4 s=texture(src,q);float a=see?clamp(s.a,0.,1.):1.;vec3 c=max(s.rgb,0.)/max(a,1e-3);
 if(!shown){c=aces(c*exposure*.8);c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
  o0=vec4(c,a);}`,
-    { src: t, see: false, shown: false, exposure: 1 },
+    { src: t, see: false, shown: false, margin: false, exposure: 1 },
   );
 
   // Structure tensor of colour AND form, so strokes follow a curved wall even when it is one flat colour.
@@ -1318,6 +1318,75 @@ export class Painter {
     };
   }
 
+  /** Let the camera see the margin too. Returns how to undo it. */
+  private widen(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera): () => void {
+    // three.js turns a camera round on first use when depth is reversed. Do it now, or it would undo the margin below.
+    if (
+      this.r.capabilities.reversedDepthBuffer &&
+      !(camera as unknown as { reversedDepth: boolean }).reversedDepth
+    ) {
+      (camera as unknown as { _reversedDepth: boolean })._reversedDepth = true;
+      camera.updateProjectionMatrix();
+    }
+    const P = camera.projectionMatrix,
+      P0 = P.clone();
+    for (const i of [0, 1, 4, 5, 8, 9, 12, 13]) P.elements[i] /= OVER; // all of x and y, as the picture may be off center
+    camera.projectionMatrixInverse.copy(P).invert();
+    return () => {
+      P.copy(P0);
+      camera.projectionMatrixInverse.copy(P).invert();
+    };
+  }
+
+  /** Where the surfaces are and how they moved, for a camera with the margin. `first` is false to add to what is there. */
+  private survey(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+    first = true,
+  ): Omit<Frame, 'picture'> {
+    this.surfaces.draw(scene, camera, this.gRT, first);
+    const right = new V3(),
+      up = new V3();
+    camera.matrixWorld.extractBasis(right, up, new V3());
+    const [position, normal, motion] = this.gRT.textures,
+      seen = { position, normal, motion, right, up, byColour: 0 };
+    return camera instanceof THREE.OrthographicCamera
+      ? { ...seen, ...this.parallel(camera) }
+      : {
+          ...seen,
+          viewProjection: new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+          eye: new V3().setFromMatrixPosition(camera.matrixWorld),
+          far: Math.min(camera.far, 1e12),
+          pixel: 2 / (camera.projectionMatrix.elements[5] * this.h),
+          scale: this.scale || this.judge(camera),
+        };
+  }
+
+  /** The surfaces of a scene that something else draws. Together with its finished picture, `paintOver` can paint it. */
+  look(scene: THREE.Scene, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, first: boolean): Omit<Frame, 'picture'> {
+    const r = this.r,
+      auto = r.autoClear,
+      tm = r.toneMapping,
+      restore = this.widen(camera);
+    r.autoClear = false;
+    r.toneMapping = THREE.NoToneMapping;
+    try {
+      return this.survey(scene, camera, first);
+    } finally {
+      restore();
+      r.autoClear = auto;
+      r.toneMapping = tm;
+    }
+  }
+
+  /** Paint over a finished picture of the visible size, in display colors. Its margin is mirrored from its edges. */
+  paintOver(picture: THREE.Texture, known: Omit<Frame, 'picture'>, dt: number): void {
+    this.see = true; // whatever the page's own steps left clear
+    this.run(this.m.mResolve, this.ldr, { src: picture, see: true, shown: true, margin: true });
+    const frame = { ...known, picture: this.ldr.texture };
+    this.paintFrame(this.filter ? this.filter(frame) : frame, dt);
+  }
+
   /** Draw one frame. Call this instead of `renderer.render()`. `split` (0 to 1) places the divider in 'compare'. */
   render(
     scene: THREE.Scene,
@@ -1337,18 +1406,9 @@ export class Painter {
     // display colors themselves, as many do, would come out too bright.
     (this.sceneRT as { isXRRenderTarget?: boolean }).isXRRenderTarget = this.followTone;
     this.sceneRT.texture.colorSpace = this.followTone ? r.outputColorSpace : THREE.NoColorSpace;
-    // three.js turns a camera round on first use when depth is reversed. Do it now, or it would undo the margin below.
-    if (r.capabilities.reversedDepthBuffer && !(camera as unknown as { reversedDepth: boolean }).reversedDepth) {
-      (camera as unknown as { _reversedDepth: boolean })._reversedDepth = true;
-      camera.updateProjectionMatrix();
-    }
-    const P = camera.projectionMatrix,
-      P0 = P.clone();
-    for (const i of [0, 1, 4, 5, 8, 9, 12, 13]) P.elements[i] /= OVER; // all of x and y, as the picture may be off center
-    camera.projectionMatrixInverse.copy(P).invert();
+    const narrow = this.widen(camera);
     const restore = () => {
-      P.copy(P0);
-      camera.projectionMatrixInverse.copy(P).invert();
+      narrow();
       r.autoClear = auto;
       r.toneMapping = tm;
     };
@@ -1363,6 +1423,7 @@ export class Painter {
       see: this.see,
       shown: this.followTone,
       exposure,
+      margin: false,
     });
     if (view === 'scene') {
       this.run(this.m.mCopy, target, { src: this.ldr.texture });
@@ -1372,23 +1433,7 @@ export class Painter {
     }
 
     this.timer?.mark('Surfaces');
-    this.surfaces.draw(scene, camera, this.gRT);
-    const right = new V3(),
-      up = new V3();
-    camera.matrixWorld.extractBasis(right, up, new V3());
-    const [position, normal, motion] = this.gRT.textures,
-      seen = { picture: this.ldr.texture, position, normal, motion, right, up, byColour: 0 },
-      frame: Frame =
-        camera instanceof THREE.OrthographicCamera
-          ? { ...seen, ...this.parallel(camera) }
-          : {
-              ...seen,
-              viewProjection: new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-              eye: new V3().setFromMatrixPosition(camera.matrixWorld),
-              far: Math.min(camera.far, 1e12),
-              pixel: 2 / (camera.projectionMatrix.elements[5] * this.h),
-              scale: this.scale || this.judge(camera),
-            };
+    const frame: Frame = { ...this.survey(scene, camera), picture: this.ldr.texture };
     this.paintFrame(this.filter ? this.filter(frame) : frame, dt, view, split, target);
     restore();
   }
