@@ -320,6 +320,24 @@ Frame time on the M5 laptop at 1718 x 1222, one run. "Before" comes from the ear
 - New scenes in Dabs: Garden 13.0 ms (77 fps), Glass 11.9 (84), Campfire 10.9 (92), Studio 10.2 (98). The slowest ready-made model is Chess, 13.0 (77).
 - Everything timed passes 60 fps. Dabs at size 0.6 has the least to spare.
 
+## Cheaper small brushes
+
+28 December 2026. Dabs at size 0.6 keeps about 230,000 strokes, and took 15.9 ms on the M5 laptop against 10.9 at size 1. The changes aim at the cost per stroke:
+
+- **Less data per corner.** A stroke handed 23 numbers to its pixels for each of its corners, and the last to be added were followed by a slower frame in every style. Colors, sizes and places are now packed into 12, and 10 in the pass that finds solid paint. Laptop GPUs write these to memory and read them back, so this is expected to matter most there.
+- **Fewer corners.** Strokes shorter than 12 px (in 800ths of the height) are now one straight piece: the fine and finest brushes at size 0.6, and the finest at size 1. With small brushes that is about 16% fewer corners.
+- **No repeated lookups where nothing moves.** A stroke looked up its surface four times a step to follow motion. It now stops as soon as the answer settles, which is at once on still things.
+
+Tried and dropped: following the flow in two steps instead of four on short strokes. It visibly moved strokes in 1-3% of pixels at low resolution, for a small saving.
+
+| Dabs, size 0.6, 480 x 270 | Bare canvas, before / after | Strokes, before / after | Layers, before / after | Follows, before / after | Slide, before / after | Usual slip, before / after |
+|---|---|---|---|---|---|---|
+| Ballroom | 0.8 / 0.8% | 234,000 / 234,000 | 16.8 / 16.8 | 0.46 / 0.46 | 0.01 / 0.01 | 1.9 / 1.9° |
+| Campfire | 0.3 / 0.3% | 229,000 / 229,000 | 17.1 / 17.1 | 0.46 / 0.47 | 0.00 / 0.00 | not measured |
+
+- 0.4% of the pixels in Portrait at size 0.6 differ visibly (more than 8 levels of 255), nearly all from the straight strokes. Side by side, the face looks the same.
+- Not yet timed on a real GPU. The speed test has a new line, small brushes at half the pixels, to show how much of what is left is per stroke.
+
 ## Ideas, not yet tried
 
 - Broader strokes with distance, so the background gives way to the subject.

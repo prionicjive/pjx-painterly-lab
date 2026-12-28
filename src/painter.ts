@@ -17,7 +17,7 @@ const N = 256, // strokes in one row of the pool
   SPACING = [23.75, 10.5, 6, 3.2], // pixels between strokes of each brush
   SHARE = [1, 1, 0.8, 0.15], // how much of the picture each brush has slots for; the finest goes only on small shapes
   SPARE = 1.6; // slots per stroke wanted: a cell may hold 1.6 times its share, and new strokes need empty slots
-const SEGMENTS = [8, 4, 2]; // how many pieces a stroke may bend in; see `bend`
+const SEGMENTS = [8, 4, 2, 1]; // how many pieces a stroke may bend in; see `bend`
 export const OVER = 1.07; // paint a little past the frame so strokes enter from outside it
 const V3 = THREE.Vector3,
   V2 = THREE.Vector2;
@@ -523,7 +523,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   if(distance(P,cam)>skyR*.8){ok=s.id<.5;P=cam+normalize(P-cam)*skyR;q=proj(P).xy;}
   else{float w=proj(P).z,tol=pxW*w*4./max(.2,dot(s.N,normalize(cam-s.P)));
    float e0=s.id<.5?1e9:distance(s.P-s.D,P)+length(s.D)*.01;vec3 D=s.D;     // e0: still under the same pixel?
-   vec2 q1=q;S s1=s;for(int i=0;i<3;i++){q1=proj(P+D).xy;s1=surf(q1);D=s1.D;}
+   vec2 q1=q;vec3 was=vec3(0.);S s1=s;for(int i=0;i<3&&D!=was;i++){was=D;q1=proj(P+D).xy;s1=surf(q1);D=s1.D;}   // done once it settles, which is at once where nothing moves
    float e1=s1.id<.5?1e9:distance(s1.P-s1.D,P);
    if(e0<=e1){D=s.D;s1=s;e1=e0;}
    if(e1<tol){ok=true;now=s1;P+=D;if(dot(D,D)>0.)P-=s1.N*dot(P-s1.P,s1.N);}
@@ -825,10 +825,18 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
       SURF +
       LAYER +
       `in vec3 position;uniform sampler2D s0,s1,s2,flow,gNear;uniform mat3 rays;uniform float widthPx,lengthPx,curl,vary,loose,variety;
-out vec2 vT;flat out vec3 vC;flat out vec4 vR,vPlane;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;flat out vec4 vOwn;uniform sampler2D ldr;
-#ifdef BY_COLOUR
-flat out vec3 vBase;
+uniform sampler2D ldr;
+// What a stroke hands to its pixels. Laptop and phone GPUs write this to memory for every corner of every stroke, so it is
+// packed: colours as whole numbers, small values in pairs.
+out vec2 vT;flat out vec4 vPlane;flat out float vId;flat out uvec3 vA;
+#ifndef CORE
+flat out uvec2 vB;
 #endif
+#ifdef BY_COLOUR
+flat out uint vBase;
+#endif
+uint packed(vec3 c){uvec3 u=uvec3(clamp(c,0.,1.)*vec3(2047.,2047.,1023.)+.5);return u.r|u.g<<11|u.b<<22;}
+uint bytes(vec4 c){uvec4 u=uvec4(clamp(c,0.,1.)*255.+.5);return u.x|u.y<<8|u.z<<16|u.w<<24;}
 #ifdef LOOK
 uniform float mass,lift,tint,broken,mute,lost,body,byColour;uniform vec3 lights,shades;
 // The colour a painter would mix for what is seen here. r: random, -0.5 to 0.5.
@@ -862,26 +870,29 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
  for(int i=0;i<4;i++){float s=min(h,left);if(s<=0.)break;p+=d*s;left-=s;vec2 e=dirOf(textureLod(flow,p/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*curl*smoothstep(-.1,.5,dot(e,d))));}
  vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*position.y;
  ivec2 on=ivec2(clamp(q.xy,0.,.99999)*res);vec3 N=texelFetch(gNor,on,0).xyz;   // the surface it lies on
- vT=vec2(position.x*.5+.5,position.y*.5+.5);vPx=q.xy*res;vPlane=vec4(N*rays,dot(cam-a.xyz,N));vId=texelFetch(gNear,on,0).y;vLife=a.w;
- // How thick its paint is, then where its picture is on the brush texture: left edge, one side, and the way to the other.
- vR=vec4(mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,floor(r.w*4.)*.25,mk*.25+(r.z>.5?0.:.25),r.z>.5?.25:-.25);vHalf=min(Ln,reach)*pxW*q.z;
- float neat=L==3?.5:1.;vLoose=loose*neat;   // the finest brush keeps to its shape and colour
+ vT=vec2(position.x*.5+.5,position.y*.5+.5);vPlane=vec4(N*rays,dot(cam-a.xyz,N))/(min(Ln,reach)*pxW*q.z);vId=texelFetch(gNear,on,0).y;   // in units of how far it may reach
+ // How thick its paint is, then where its picture is on the brush texture: which column, which row, and whether it is flipped.
+ float thick=mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,place=floor(r.w*4.)+4.*mk+(r.z>.5?0.:16.);
+ float neat=L==3?.5:1.,spill=loose*neat;   // the finest brush keeps to its shape and colour
 #ifdef BY_COLOUR
- vBase=b.rgb;
+ vBase=packed(b.rgb);
 #ifdef LOOK
- vBase=textureLod(ldr,q.xy,max(0.,log2(widthPx*k)-2.2)).rgb;   // a drawn line is not the colour of what it lies on
+ vBase=packed(textureLod(ldr,q.xy,max(0.,log2(widthPx*k)-2.2)).rgb);   // a drawn line is not the colour of what it lies on
 #endif
 #endif
 #ifdef LOOK
  vec3 seen=b.rgb;float light=smoothstep(.15,.8,luma(seen));
- vLoose+=lost*widthPx*k*1.5*(1.-smoothstep(.05,.2,distance(textureLod(ldr,q.xy,log2(max(2.,widthPx*1.2))).rgb,seen)));
- vR.x*=mix(1.,.3+1.1*light,body);
+ spill+=lost*widthPx*k*1.5*(1.-smoothstep(.05,.2,distance(textureLod(ldr,q.xy,log2(max(2.,widthPx*1.2))).rgb,seen)));
+ thick*=mix(1.,.3+1.1*light,body);
  b.rgb=mixed(seen,h42(vec2(b.w*631.,c.w*241.))-.5);
 #endif
+ vA=uvec3(packUnorm2x16(q.xy*.5+.25),packHalf2x16(vec2(a.w,spill)),packHalf2x16(vec2(thick,place)));
+#ifndef CORE
  // The finest brush draws lines and dots, so its strokes keep off places of another color.
- vOwn=vec4(0.);if(L==3&&!top){vOwn.rgb=textureLod(ldr,q.xy,0.).rgb;vOwn.w=max(.12,.5*distance(vOwn.rgb,textureLod(ldr,q.xy,3.).rgb));}
+ vec4 own=vec4(0.);if(L==3&&!top){own.rgb=textureLod(ldr,q.xy,0.).rgb;own.w=max(.12,.5*distance(own.rgb,textureLod(ldr,q.xy,3.).rgb));}
  vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
- col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
+ col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vB=uvec2(packed(col),bytes(own));
+#endif
  // Later strokes are nearer. The visible paint sits half a step in front of its own core, so it is never hidden by it.
  float order=float(n)+1.;
 #ifndef CORE
@@ -889,29 +900,42 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
 #endif
  gl_Position=vec4(p/res*2.-1.,top?-1.:1.-2.*order/float(rows.w*${N}+2),1.);}`,
     `precision highp float;precision highp int;precision highp sampler2D;
-in vec2 vT;flat in vec3 vC;flat in vec4 vR,vPlane;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;flat in vec4 vOwn;uniform sampler2D brush,gNear,ldr;uniform vec2 res;uniform float vary;
+in vec2 vT;flat in vec4 vPlane;flat in float vId;flat in uvec3 vA;
+#ifndef CORE
+flat in uvec2 vB;
+#endif
+vec3 unpacked(uint c){return vec3(c&2047u,c>>11&2047u,c>>22)/vec3(2047.,2047.,1023.);}
+vec4 unbytes(uint c){return vec4(c&255u,c>>8&255u,c>>16&255u,c>>24)/255.;}
+uniform sampler2D brush,gNear,ldr;uniform vec2 res;uniform float vary;
 #ifdef BY_COLOUR
-uniform float byColour,colourLod;flat in vec3 vBase;
+uniform float byColour,colourLod;flat in uint vBase;
 #endif
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
-void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*clamp(vT.y,.01,.99)));float a=smoothstep(.15,.6,b.a);
- float grown=clamp(abs(vLife),0.,1.);if(vLife>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
- if(vLife<0.)a*=smoothstep(0.,.25,grown*1.25-b.r);                                                              // lifts off bristle by bristle
+void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.y),paint=unpackHalf2x16(vA.z);float life=now.x,spill=now.y;int place=int(paint.y);
+ float up=clamp(vT.y,.01,.99);if(place>15)up=1.-up;
+ vec4 b=texture(brush,.25*vec2(float(place&3)+clamp(vT.x,.004,.996),float(place>>2&3)+up));float a=smoothstep(.15,.6,b.a);
+ float grown=clamp(abs(life),0.,1.);if(life>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
+ if(life<0.)a*=smoothstep(0.,.25,grown*1.25-b.r);                                                              // lifts off bristle by bristle
  if(a<.01)discard;
- vec2 to=vPx-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(vLoose*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
+ vec2 to=middle-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(spill*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
  vec2 s=texelFetch(gNear,ivec2(clamp(at,0.,.99999)*res),0).xy;if((s.y<.5)!=(vId<.5))discard;   // distance and object there
- if(vId>.5){float off=abs(s.x*dot(vPlane.xyz,vec3(at*2.-1.,1.))+vPlane.w),tol=vHalf*(abs(s.y-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
+ if(vId>.5){float off=abs(s.x*dot(vPlane.xyz,vec3(at*2.-1.,1.))+vPlane.w),tol=(abs(s.y-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
  a*=1.-smoothstep(.06,.12,abs(fract(s.y)-fract(vId)));if(a<.01)discard;   // stops at the rim of a glass
 #ifndef CORE
- if(vOwn.w>0.){a*=1.-smoothstep(vOwn.w,vOwn.w*2.,distance(textureLod(ldr,gl_FragCoord.xy/res,0.).rgb,vOwn.rgb));if(a<.01)discard;}
+ vec4 own=unbytes(vB.y);if(own.w>0.){a*=1.-smoothstep(own.w,own.w*2.,distance(textureLod(ldr,gl_FragCoord.xy/res,0.).rgb,own.rgb));if(a<.01)discard;}
 #endif
 #ifdef BY_COLOUR
- a*=1.-smoothstep(.16,.34,distance(textureLod(ldr,at,colourLod).rgb,vBase))*byColour;if(a<.01)discard;
+ a*=1.-smoothstep(.16,.34,distance(textureLod(ldr,at,colourLod).rgb,unpacked(vBase)))*byColour;if(a<.01)discard;
 #endif
 #ifdef CORE
  if(a<.995)discard;   // only solid paint can hide what is under it
 #endif
- vec3 c=vC*(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*vR.x*a,0.,0.,a);}`,
+#ifdef CORE
+ o0=o1=vec4(0.);
+#else
+ vec3 c=unpacked(vB.x)*(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*paint.x*a,0.,0.,a);
+#endif
+}`,
     {
       ...surf,
       res: new V2(),
@@ -1154,7 +1178,7 @@ export class Painter {
   private bend(length: number): void {
     this.ribbons.forEach((g, i) => {
       const px = (length * SIZES[i < 4 ? i : i - 2]) / SIZES[0],
-        k = px > 45 ? 0 : px > 15 ? 1 : 2,
+        k = px > 45 ? 0 : px > 15 ? 1 : px > 12 ? 2 : 3,
         before = SEGMENTS.slice(0, k).reduce((a, b) => a + b, 0);
       g.setDrawRange(before * 6, SEGMENTS[k] * 6);
     });
