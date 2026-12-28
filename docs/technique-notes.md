@@ -678,7 +678,41 @@ The lab scenes, `tools/capture.mjs`, 480 x 270, Dabs unless noted:
 - With effects, Ballroom in Dabs takes 11.3 ms (88 fps), and 2.2 ms with effects but no paint. Painting a page with effects costs about as much as painting a scene (9.1 ms each).
 - **What probably got slower**, from reading the code, not from timing: "Swarms and flocks" made every stroke read the surface three times when strokes are counted, which weighs most with small brushes, and made each lost stroke search up to 24 places, which weighs most where things move.
 - **What was done.** Counting now needs one small read for most strokes, from the texture that the brush uses anyway. The search now needs one read, not two or three, for each place where nothing moves. The paint is identical: every frame compared was the same, byte for byte (Ballroom at size 0.6, and three frames each of the flamingos and webgl_animation_skinning_morph).
-- **How much that wins back has not been measured.** It needs the speed test on the laptop, back to back with the version before.
+- **What that won back** is below.
+
+The same laptop and size, later that day, two minutes apart, one run each. "Before" is the overnight work as merged, and "After" has the two changes above. The results were not labeled, so which is which comes from the order in which they were pasted. Ballroom and Dabs unless noted.
+
+| Whole frame, ms (frames a second) | Before | After |
+|---|---|---|
+| Size 0.6 | 17.1 (58) | 15.8 (63) |
+| Size 0.6, half the pixels | 13.0 (77) | 12.0 (83) |
+| Size 0.6, buried paint drawn too | 19.2 (52) | 17.5 (57) |
+| Size 1 | 11.6 (86) | 11.2 (89) |
+| Size 1, again at the end | 11.5 (87) | 11.2 (89) |
+| Swirl | 15.4 (65) | 15.0 (67) |
+| Sunlit | 11.8 (85) | 11.5 (87) |
+| Blocks | 8.4 (119) | 8.3 (120) |
+| Contour | 14.7 (68) | 14.6 (69) |
+| Lamplit | 12.3 (81) | 12.1 (83) |
+| With effects | 11.9 (84) | 11.8 (85) |
+| Not painted | 2.0 (513) | 1.9 (537) |
+| Tabletop | 9.9 (101) | 9.9 (101) |
+| Valley | 10.1 (99) | 9.6 (104) |
+| Garden | 12.4 (81) | 11.2 (89) |
+| Glass | 11.9 (84) | 11.5 (87) |
+| Campfire | 10.5 (95) | 10.4 (97) |
+| Studio | 10.2 (98) | 10.3 (97) |
+| Portrait | 8.3 (120) | 8.4 (119) |
+| Knight | 9.7 (103) | 9.7 (103) |
+| Flowers | 10.4 (96) | 10.2 (98) |
+| Chess | 12.7 (79) | 12.7 (79) |
+| Tokyo | 11.7 (85) | 11.1 (90) |
+| Lantern | 7.8 (128) | 8.0 (125) |
+
+- Size 0.6 takes 8% less time and passes 60 fps again. That is about half of what it lost overnight (14.4 ms before that work).
+- At their usual settings, scenes, styles and models take 2% less on average, from 10% less (Garden) to 3% more (Lantern). That is close to chance for one run each: the unpainted scene, which did not change, took 5% less.
+- Swirl still has the least to spare, at 67 fps.
+- The quality levels are also slightly faster: 9.3, 6.9, 5.2 and 3.9 ms at levels 4 to 1, against 9.5, 7.2, 5.3 and 4.0.
 
 ## Ideas, not yet tried
 
