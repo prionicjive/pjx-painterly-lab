@@ -31,6 +31,7 @@ main {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 316px;
   height: 100svh;
+  position: relative;
 }
 #stage {
   position: relative;
@@ -191,22 +192,112 @@ input[type='range'] {
   accent-color: var(--hot);
   height: 32px;
 }
-#scene {
-  display: contents;
+#now {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 20px;
+  gap: 12px;
+  width: 100%;
+  min-height: 62px;
+  padding: 5px 12px 5px 5px;
+  text-align: left;
+  place-items: center stretch;
+}
+#now img {
+  display: block;
+  width: 80px;
+  height: 50px;
+  object-fit: cover;
+  border-radius: 3px;
+}
+#now img[hidden] + span {
+  grid-column: 1 / 3;
+  padding-left: 9px;
+}
+#now svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+#nowName,
+#nowKind {
+  display: block;
+}
+#nowName {
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#nowKind {
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--soft);
+}
+#menu {
+  position: absolute;
+  z-index: 2;
+  top: 16px;
+  right: 332px;
+  width: min(664px, calc(100% - 348px));
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  padding: 18px 20px 20px;
+  background: var(--bg);
+  border-radius: 6px;
+  box-shadow: 0 8px 32px #0007;
+}
+#menu h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+#done {
+  display: none;
+}
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  gap: 12px 10px;
+  margin-bottom: 18px;
+}
+.thumbs button {
+  display: block;
+  min-height: 0;
+  padding: 0 0 2px;
+  border: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.thumbs img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 8/5;
+  object-fit: cover;
+  margin-bottom: 4px;
+  border-radius: 4px;
+}
+.thumbs button:hover img {
+  outline: 2px solid var(--ink);
+}
+.thumbs button[aria-pressed='true'] {
+  background: none;
+  color: var(--hot);
+  font-weight: 700;
+}
+.thumbs button[aria-pressed='true'] img {
+  outline: 3px solid var(--hot);
+  outline-offset: 1px;
+}
+#own > :has(+ [hidden]) {
+  grid-column: 1/-1;
 }
 #credit {
-  margin: 8px 0 4px;
+  margin: 8px 0 0;
   font-size: 14px;
 }
 #credit:empty {
   display: none;
-}
-#credit + p {
-  margin: 8px 0 0;
-  font-size: 14px;
-}
-#credit + p a {
-  color: inherit;
 }
 #fps {
   font-variant-numeric: tabular-nums;
@@ -233,6 +324,73 @@ input[type='range'] {
   }
   aside {
     border: 0;
+  }
+  #msg {
+    inset: 14px 14px auto;
+  }
+  /* The stage never leaves the top of the screen, so the button can stay on the painting. */
+  #sceneBox legend,
+  #nowKind {
+    display: none;
+  }
+  #sceneBox {
+    margin: 0 0 14px;
+  }
+  #now {
+    position: fixed;
+    z-index: 2;
+    top: calc(62svh - 62px);
+    left: 12px;
+    display: flex;
+    width: auto;
+    max-width: calc(100% - 24px);
+    min-height: 50px;
+    background: var(--bg);
+    border: 0;
+    border-radius: 6px;
+    box-shadow: 0 2px 10px #0006;
+  }
+  #now img {
+    width: 64px;
+    height: 40px;
+  }
+  #now svg {
+    flex: none;
+    rotate: 90deg;
+  }
+  /* The menu covers the controls, not the painting. */
+  #menu {
+    position: fixed;
+    inset: 62svh 0 0;
+    width: auto;
+    max-height: none;
+    padding: 10px 16px calc(14px + env(safe-area-inset-bottom));
+    border-radius: 0;
+    box-shadow: 0 -6px 24px #0005;
+  }
+  #menu h2 {
+    margin: 0;
+    font-size: 15px;
+    line-height: 32px;
+  }
+  #done {
+    display: block;
+    float: right;
+    min-height: 32px;
+    padding: 0 0 0 16px;
+    border: 0;
+    color: var(--hot);
+    font-weight: 700;
+  }
+  .thumbs {
+    display: flex;
+    overflow-x: auto;
+    margin: 0 -16px 4px;
+    padding: 4px 16px 6px;
+    scrollbar-width: none;
+  }
+  .thumbs button {
+    flex: 0 0 84px;
   }
 }
 canvas.fit {

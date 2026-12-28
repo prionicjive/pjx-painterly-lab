@@ -19,6 +19,32 @@
         ><span class="tag" id="tagR" hidden>Sampled brushstrokes</span>
         <div id="msg" role="status">Loading the scene…</div>
       </section>
+      <div id="menu" role="dialog" aria-label="Choose a scene or model" hidden>
+        <button id="done">Done</button>
+        <h2 id="scenesTitle">Scenes</h2>
+        <div class="thumbs" id="scene" role="group" aria-labelledby="scenesTitle"></div>
+        <h2 id="modelsTitle">Models</h2>
+        <div class="thumbs" id="model" role="group" aria-labelledby="modelsTitle"></div>
+        <div class="pick" id="own">
+          <label class="file" id="drop" title="Open a .glb model or a picture"
+            >Open your own<input
+              type="file"
+              id="file"
+              accept=".glb,image/*"
+              aria-label="Open your own .glb model or picture"
+          /></label>
+          <button id="share" aria-pressed="false">Paint a window</button>
+        </div>
+        <p class="note">
+          <span id="shareNote">To paint a game, keep it visible beside this page or on a second screen. </span>For videos
+          and full screen, use <a href="/frames.html">Paint any window</a>.
+        </p>
+        <p class="note">
+          <a href="https://github.com/prionicjive/pjx-painterly-lab/blob/main/public/models/CREDITS.md"
+            >Credits and licenses</a
+          >
+        </p>
+      </div>
       <aside>
         <h1>Painterly scene lab</h1>
         <p>Drag to orbit, scroll to zoom.</p>
@@ -26,33 +52,13 @@
           <legend>Show</legend>
           <div class="pick" id="view"></div>
         </fieldset>
-        <fieldset>
+        <fieldset id="sceneBox">
           <legend>Scene</legend>
-          <div class="pick">
-            <div id="scene"></div>
-            <label class="file" id="drop" title="Open a .glb model or a picture"
-              >Open your own<input
-                type="file"
-                id="file"
-                accept=".glb,image/*"
-                aria-label="Open your own .glb model or picture"
-            /></label>
-            <button id="share" style="grid-column: 1/-1" aria-pressed="false">Paint a window or screen</button>
-          </div>
-          <p class="note">
-            To paint a game, keep it visible beside this page or on a second screen. For videos and full screen, use
-            <a href="/frames.html">Paint any window</a>.
-          </p>
-        </fieldset>
-        <fieldset>
-          <legend>Ready-made models</legend>
-          <div class="pick" id="model"></div>
+          <button id="now" aria-expanded="false" aria-controls="menu">
+            <img id="nowThumb" alt="" /><span><span id="nowName"></span><span id="nowKind"></span></span
+            ><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5" /></svg>
+          </button>
           <p id="credit"></p>
-          <p>
-            <a href="https://github.com/prionicjive/pjx-painterly-lab/blob/main/public/models/CREDITS.md"
-              >Credits and licenses</a
-            >
-          </p>
         </fieldset>
         <fieldset>
           <legend>Brush</legend>
