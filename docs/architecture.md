@@ -36,7 +36,7 @@ The pool is a texture 256 slots wide, ping-ponged each frame. `fitPool` gives ea
 | Target | xyz | w |
 |---|---|---|
 | `s0` | World position | Life: 0 empty, 0 to 1 growing or full, below 0 lifting off |
-| `s1` | Colour | Random seed |
+| `s1` | Colour seen, or ink where an outline runs | Random seed |
 | `s2` | Direction along the surface, in the world | Shape and size, as (shape + size) / 4 |
 
 Rows set the brush size, and slots are drawn in row order, so broad strokes always go under fine ones:
@@ -59,9 +59,20 @@ Each step, a stroke:
 3. Turns with its surface: its direction is laid flat on the new normal, then turned by the spin, which is how far the surface rotated about its normal since the last frame. The surface pass gets the spin from how motion varies across each triangle, so it works for rigid and skinned meshes with no extra memory.
 4. Eases its colour towards what is now under it, and its direction slowly (over about 1 s) towards the flow.
 
-An empty slot tries four random places and starts a stroke at the one that is thinnest.
+An empty slot tries four random places and starts a stroke at the one that is thinnest. It also tries twelve for canvas left bare in the last frame, read from the alpha of `paint`, because the count misses strips narrower than a cell. Those strokes start half laid.
 
 A new stroke also gets a shape (round, flat, dragged or smeared: the four rows of the `mBrush` texture) and a size, from `make` in `mUpdate`, and keeps both for life. `variety` sets how far they differ. Both even out as `flow.w` goes from 0.9 to 2.2, so shapes with detail are painted as before.
+
+## What a style decides
+
+A `BrushStyle` sets the brush, and also what a painter would choose rather than copy. Everything works from the picture and distances alone.
+
+- **Colour** (`mass`, `lift`, `tint`, `broken`, `mute`) is worked out per stroke, by `mixed` in the stroke's vertex shader. The pool keeps the colour as seen, so these settings are live.
+- **Outlines** (`line`, `ink`): `outline` in `mUpdate` finds places just inside a drop in distance, and fine strokes there take the ink colour. On a flat surface 1/distance changes evenly, so floors get no lines. A bare picture has no distances, so there the darker side of a strong colour edge is used.
+- **Lost edges** (`lost`): a stroke may run past an edge when its colour is close to the blurred picture around it.
+- **Paint and canvas**: `body` makes lights thick and darks thin, `bare` sets how much of the toned canvas's own colour shows, and `detail` below 1 leaves out fine strokes.
+
+Styles that use none of the first three, or `body`, compile without that code (`LOOK`), so they paint and cost the same as before.
 
 ## Constants that depend on each other
 

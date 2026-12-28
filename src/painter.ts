@@ -23,7 +23,7 @@ const V3 = THREE.Vector3,
   V2 = THREE.Vector2;
 
 export type View = 'strokes' | 'post' | 'compare' | 'scene';
-export type StyleName = 'Dabs' | 'Swirl' | 'Knife' | 'Dry';
+export type StyleName = 'Dabs' | 'Swirl' | 'Knife' | 'Dry' | 'Sunlit' | 'Blocks' | 'Contour' | 'Lamplit';
 export interface BrushStyle {
   size: number;
   length: number;
@@ -40,11 +40,36 @@ export interface BrushStyle {
   ground: number;
   /** How many pixels paint may spill past an edge. */
   loose: number;
-}
-export interface PaintSettings extends BrushStyle {
   coverage: number;
   /** How much strokes differ in shape (round, flat, dragged, smeared) and size. 0 = all alike. Small shapes stay as they are. */
   variety: number;
+
+  // What a painter decides rather than copies. All of these leave the picture alone at 0, except `detail` (1) and `bare` (0.38).
+  /** Pulls lightness into a few clear steps. */
+  mass: number;
+  /** Raises the darkest darks (above 0) or sinks them (below 0). */
+  lift: number;
+  /** How far lights lean towards the colour `lights`, and darks towards `shades`. */
+  tint: number;
+  lights: number;
+  shades: number;
+  /** Neighbouring strokes differ in hue but not in lightness, so colours mix in the eye. */
+  broken: number;
+  /** Quietens blues and greens, as if painted from a few earth colours. */
+  mute: number;
+  /** Lets paint run across an edge where both sides are alike, so that only edges with contrast stay sharp. */
+  lost: number;
+  /** Draws lines in the colour `ink` just inside every outline. */
+  line: number;
+  ink: number;
+  /** Thick paint in the lights and thin paint in the darks. */
+  body: number;
+  /** How strongly the toned canvas shows its own colour between strokes. */
+  bare: number;
+  /** Share of the fine strokes to keep. Lower is simpler. */
+  detail: number;
+}
+export interface PaintSettings extends BrushStyle {
   /** Share of strokes redone each second even when nothing moves. */
   repaint: number;
   warm: number;
@@ -134,8 +159,27 @@ export function pass(frag: string, uniforms: Values, n = 1): THREE.RawShaderMate
   });
 }
 
+/** Paints the colours it sees. */
+const PLAIN = {
+  coverage: 1,
+  variety: 0.5,
+  mass: 0,
+  lift: 0,
+  tint: 0,
+  lights: 0xffe2a8,
+  shades: 0x4a4a9c,
+  broken: 0,
+  mute: 0,
+  lost: 0,
+  line: 0,
+  ink: 0x1a2050,
+  body: 0,
+  bare: 0.38,
+  detail: 1,
+};
 export const STYLES: Record<StyleName, BrushStyle> = {
   Dabs: {
+    ...PLAIN,
     size: 1,
     length: 0.8,
     curl: 0.6,
@@ -149,6 +193,7 @@ export const STYLES: Record<StyleName, BrushStyle> = {
     loose: 4,
   },
   Swirl: {
+    ...PLAIN,
     size: 0.9,
     length: 1.9,
     curl: 1,
@@ -162,6 +207,7 @@ export const STYLES: Record<StyleName, BrushStyle> = {
     loose: 5,
   },
   Knife: {
+    ...PLAIN,
     size: 1.7,
     length: 1.0,
     curl: 0.1,
@@ -175,6 +221,7 @@ export const STYLES: Record<StyleName, BrushStyle> = {
     loose: 7,
   },
   Dry: {
+    ...PLAIN,
     size: 1.15,
     length: 1.5,
     curl: 0.5,
@@ -187,7 +234,101 @@ export const STYLES: Record<StyleName, BrushStyle> = {
     ground: 0xe6d9c0,
     loose: 8,
   },
+  // Short separate touches of pure colour, violet shadows and no black.
+  Sunlit: {
+    ...PLAIN,
+    size: 0.95,
+    length: 0.65,
+    curl: 0.5,
+    swirl: 0.25,
+    relief: 0.9,
+    vary: 0.6,
+    dry: 0.2,
+    square: 2.4,
+    sat: 1.2,
+    ground: 0xe0b088,
+    loose: 6,
+    coverage: 0.85,
+    variety: 0.6,
+    lift: 0.12,
+    tint: 0.45,
+    lights: 0xffe09a,
+    shades: 0x5a50c0,
+    broken: 0.45,
+    bare: 0.45,
+  },
+  // Few, big, flat strokes in a handful of values, over a red ground.
+  Blocks: {
+    ...PLAIN,
+    size: 1.7,
+    length: 0.75,
+    curl: 0,
+    swirl: 0.1,
+    relief: 0.7,
+    vary: 0.25,
+    dry: 0.12,
+    square: 9,
+    sat: 1.15,
+    ground: 0xb5482e,
+    loose: 3,
+    coverage: 0.75,
+    variety: 0.8,
+    mass: 0.9,
+    lift: 0.04,
+    tint: 0.4,
+    lights: 0xffe8c0,
+    shades: 0x2c4a78,
+    bare: 0.8,
+    detail: 0.85,
+  },
+  // Flat strong colour inside drawn outlines.
+  Contour: {
+    ...PLAIN,
+    size: 1.1,
+    length: 1.6,
+    curl: 1,
+    swirl: 0.5,
+    relief: 0.8,
+    vary: 0.4,
+    dry: 0.25,
+    square: 4,
+    sat: 1.35,
+    ground: 0x2c3a6a,
+    loose: 3,
+    mass: 0.75,
+    lift: 0.08,
+    tint: 0.25,
+    shades: 0x3a3a90,
+    line: 1,
+    ink: 0x10142c,
+  },
+  // A few earth colours, thick lights, and shapes that melt into thin darks.
+  Lamplit: {
+    ...PLAIN,
+    size: 1.2,
+    length: 1.1,
+    curl: 0.6,
+    swirl: 0.3,
+    relief: 1.1,
+    vary: 0.35,
+    dry: 0.4,
+    square: 4,
+    sat: 1.05,
+    ground: 0x5a3820,
+    loose: 3,
+    lift: -0.03,
+    tint: 0.6,
+    lights: 0xffdca4,
+    shades: 0x4a2c18,
+    mute: 0.8,
+    lost: 1,
+    body: 1,
+    bare: 0.6,
+  },
 };
+
+/** Each style's name, for lists of buttons. */
+export const STYLE_NAMES = Object.fromEntries(Object.keys(STYLES).map((k) => [k, k])) as Record<StyleName, string>;
 
 function makeMaterials() {
   const t = null,
@@ -283,7 +424,7 @@ void main(){vec4 s=vec4(0.);float W=0.;for(int i=-6;i<=6;i++){float w=exp(-float
   );
   const mFlow = pass(
     SURF +
-      `uniform sampler2D ten;uniform float swirl,worldScale,smallPx;
+      `uniform sampler2D ten;uniform float swirl,worldScale,smallPx,detail;
 void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(ten,uv,4.5);
  vec3 T=a.xyz+b.xyz*.25+c.xyz*.08; vec2 d=-vec2(T.x-T.y,2.*T.z);          // direction ALONG edges, as a doubled angle
  float A=length(d)/(T.x+T.y+1e-6);
@@ -297,8 +438,8 @@ void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(t
  vec3 W=textureLod(ten,uv,log2(max(smallPx,1.))).xyz;float edge=mix(a.w,b.w,.35);
  float small=sqrt(max(0.,.5*(W.x+W.y-length(vec2(W.x-W.y,2.*W.z)))));
  float level=smoothstep(.03,.2,edge)+smoothstep(.10,.38,edge)*(1.+smoothstep(.20,.36,small));
- o0=vec4(normalize(d+1e-9),A,level);}`,
-    { ...surf(), ten: t, swirl: 0, worldScale: 1, smallPx: 16 },
+ o0=vec4(normalize(d+1e-9),A,level*detail);}`,
+    { ...surf(), ten: t, swirl: 0, worldScale: 1, smallPx: 16, detail: 1 },
   );
 
   // One step in the life of every stroke.
@@ -306,12 +447,22 @@ void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(t
     SURF +
       CELL +
       LAYER +
-      `uniform sampler2D s0,s1,s2,ldr,flow,cnt;uniform float dt,frame,since,repaint,widthPx,variety;uniform bool wipe;uniform vec3 right,up;
+      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform vec3 right,up,ink;
 // The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
 vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;float t=.5*atan(d.y,d.x);vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
 float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);return 4.*coverage*k;}
-vec3 pick(vec2 uv,int L){return textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;}
+// How surely this is just inside an outline. Across a flat surface 1/distance changes evenly, so a dip on either side means
+// that something further away begins there. A bare picture has no distances: there, take the darker side of a colour edge.
+float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w);S s=surf(uv);float e=0.,r=linePx*(1.-.45*smoothstep(1.8,2.8,textureLod(flow,uv,0.).w));if(s.id<.5)return 0.;   // finer on small shapes
+ vec3 c=byColour>0.?textureLod(ldr,uv,1.).rgb:vec3(0.);float w=dot(z,vec4(s.P,1.));
+ for(int i=0;i<4;i++){float t=float(i)*.7854;vec2 d=vec2(cos(t),sin(t))*r/res;
+  if(byColour>0.){for(float k=-1.;k<2.;k+=2.){vec3 o=textureLod(ldr,uv+d*k,1.).rgb;e=max(e,smoothstep(.2,.4,distance(o,c))*step(luma(c),luma(o)));}continue;}
+  S a=surf(uv+d),b=surf(uv-d);float ka=a.id<.5?0.:w/dot(z,vec4(a.P,1.)),kb=b.id<.5?0.:w/dot(z,vec4(b.P,1.));
+  e=max(e,smoothstep(.02,.07,2.-ka-kb)*smoothstep(.9,.97,max(ka,kb)));}   // not where both sides fall away: a stem would be all line
+ return e;}
+vec3 pick(vec2 uv,int L){vec3 c=textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;
+ if(line>0.&&L>1)c=mix(c,ink*(.7+.6*luma(c)),line*outline(uv));return c;}
 // Shape and size of a new stroke, kept for life. Whole part: 0 round, 1 flat, 2 dragged dry, 3 smeared thick; lights get
 // thick paint, darks thin. The rest: its size, 0 to 1. Both even out where the picture has detail.
 float make(vec2 uv,vec3 c,int L,vec2 x){float calm=L==3?0.:1.-smoothstep(.9,2.2,textureLod(flow,uv,0.).w),light=smoothstep(.35,.8,luma(c));
@@ -333,7 +484,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   else if(life<0.)life=min(0.,life+dt*3.);
   else{life=ok?min(1.,life+dt*(since<2.5?3.:9.)):life-dt*7.;if(life<=0.)life=0.;
    vec2 qc=clamp(q,0.,1.);
-   if(ok){vec3 t=pick(qc,L);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+22.*distance(b.rgb,t))));
+   if(ok){vec3 t=pick(qc,L);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
   vec3 T=c.xyz-now.N*dot(c.xyz,now.N);T=normalize(T+1e-6);T=T*cos(now.spin)+cross(now.N,T)*sin(now.spin);   // turn with the surface
   vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;c.xyz=normalize(mix(T,F,1.-exp(-dt))+1e-6);   // and settle slowly into the flow
   float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);
@@ -342,10 +493,14 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   a=vec4(P,life);
  }else{a=vec4(0.);
   float start=float(L)*.48;
-  if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.;
+  if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.,begin=.01;
    for(int i=0;i<4;i++){vec2 u=rnd4(ij,frame,i+1).xy;float T=want(u,L),n=texelFetch(cnt,cellTexel(u,L),0).r;
   float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
-   if(need>.12){S s=surf(best);a=vec4(s.P,.01);b=vec4(pick(best,L),rnd.x);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25);}}
+   // The count alone misses a strip that a moving shape has just uncovered, because the shape's own strokes fill the cell. So
+   // also look for canvas left bare in the last frame.
+   if(since>2.5)for(int i=0;i<12&&need<1.;i++){vec2 u=rnd4(ij,frame,i+10).xy;if(textureLod(painted,u,0.).a>.5)continue;
+  float T=want(u,L);if(T>.4&&texelFetch(cnt,cellTexel(u,L),0).r<T*1.6){need=1.;best=u;begin=.5;}}   // half laid already, to close the gap at once
+   if(need>.12){S s=surf(best);a=vec4(s.P,begin);b=vec4(pick(best,L),rnd.x);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25);}}
  }
  o0=a;o1=b;o2=c;}`,
     {
@@ -359,12 +514,17 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       ldr: t,
       flow: t,
       cnt: t,
+      painted: t,
       rows: new THREE.Vector4(),
       dt: 0,
       frame: 0,
       since: 0,
       repaint: 0,
       widthPx: 1,
+      line: 0,
+      linePx: 1,
+      byColour: 0,
+      ink: new THREE.Color(),
       right: new V3(),
       up: new V3(),
       wipe: true,
@@ -385,9 +545,9 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);if(L>0)ij.y+=was
 
   // Alpha starts at 0 here, so after the strokes are drawn it holds how much of each pixel they cover.
   const mUnder = pass(
-    `uniform sampler2D ldr;uniform vec3 ground;void main(){vec3 c=textureLod(ldr,uv,4.5).rgb;float n=vn(uv*vec2(90.,14.))*.6+vn(uv*vec2(23.,40.))*.4;
- o0=vec4(mix(c,ground*(.55+.6*luma(c)),.38+.2*n),0.);o1=vec4(.05*n,0.,0.,1.);}`,
-    { ldr: t, ground: new THREE.Color() },
+    `uniform sampler2D ldr;uniform vec3 ground;uniform float bare;void main(){vec3 c=textureLod(ldr,uv,4.5).rgb;float n=vn(uv*vec2(90.,14.))*.6+vn(uv*vec2(23.,40.))*.4;
+ o0=vec4(mix(c,ground*(.55+.6*luma(c)),bare+.2*n),0.);o1=vec4(.05*n,0.,0.,1.);}`,
+    { ldr: t, ground: new THREE.Color(), bare: 0.38 },
     2,
   );
 
@@ -558,6 +718,17 @@ out vec2 vT;flat out vec3 vC;flat out vec4 vR,vPlane;flat out float vId,vLife,vH
 #ifdef BY_COLOUR
 flat out vec3 vBase;
 #endif
+#ifdef LOOK
+uniform sampler2D ldr;uniform float mass,lift,tint,broken,mute,lost,body,byColour;uniform vec3 lights,shades;
+// The colour a painter would mix for what is seen here. r: random, -0.5 to 0.5.
+vec3 mixed(vec3 c,vec4 r){float y=luma(c),Y=max(0.,lift+(1.-lift)*y),v=Y*5.+.25+r.w*.2;
+ Y=mix(Y,(floor(v)-.25+smoothstep(.25,.75,fract(v)))/5.,mass);vec3 k=(c-y)*min(1.6,(Y+.02)/(y+.02));
+ k+=mute*(.8*max(0.,.7*(k.b-k.r))*vec3(.7,0.,-.7)+.7*max(0.,k.g-max(k.r,k.b))*vec3(.4,-.6,-.1));
+ vec3 a=lights-luma(lights),b=shades-luma(shades);
+ k=mix(k,b*min(1.,.35+1.6*Y),tint*(1.-smoothstep(.1,.45,Y)));k=mix(k,a,tint*.5*smoothstep(.55,.95,Y));
+ k+=broken*.5*(.25+2.*Y*(1.-Y))*(r.x*vec3(1.,-.509,0.)+r.y*vec3(0.,-.194,1.));   // neither changes the lightness
+ return clamp(Y+k,0.,1.);}
+#endif
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
 void main(){int L=int(position.z),first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID;
 #ifdef CORE
@@ -583,6 +754,15 @@ void main(){int L=int(position.z),first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID;
  float neat=L==3?.5:1.;vLoose=loose*neat;   // the finest brush keeps to its shape and colour
 #ifdef BY_COLOUR
  vBase=b.rgb;
+#ifdef LOOK
+ vBase=textureLod(ldr,q.xy,max(0.,log2(widthPx*k)-2.2)).rgb;   // a drawn line is not the colour of what it lies on
+#endif
+#endif
+#ifdef LOOK
+ vec3 seen=b.rgb;float light=smoothstep(.15,.8,luma(seen));
+ vLoose+=lost*widthPx*k*1.5*(1.-smoothstep(.05,.2,distance(textureLod(ldr,q.xy,log2(max(2.,widthPx*1.2))).rgb,seen)));
+ vR.x*=mix(1.,.3+1.1*light,body);
+ b.rgb=mixed(seen,h42(vec2(b.w*631.,c.w*241.))-.5);
 #endif
  vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
@@ -635,6 +815,15 @@ void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*c
       vary: 1,
       variety: 0,
       loose: 4,
+      mass: 0,
+      lift: 0,
+      tint: 0,
+      lights: new THREE.Color(),
+      shades: new THREE.Color(),
+      broken: 0,
+      mute: 0,
+      lost: 0,
+      body: 0,
     },
     {
       blending: THREE.CustomBlending,
@@ -740,7 +929,7 @@ export class Painter {
     if (!renderer.extensions.has('EXT_color_buffer_float'))
       throw new Error('This device cannot render to float textures, which the brushstrokes need.');
     renderer.extensions.has('EXT_float_blend');
-    this.p = { ...STYLES.Dabs, coverage: 1, variety: 0.5, repaint: 0, warm: 0.5, canvas: 0.5 };
+    this.p = { ...STYLES.Dabs, repaint: 0, warm: 0.5, canvas: 0.5 };
     this.quad = new THREE.Mesh(
       new THREE.BufferGeometry().setAttribute(
         'position',
@@ -1062,6 +1251,7 @@ export class Painter {
       ten: this.ten.texture,
       swirl: p.swirl,
       worldScale: frame.scale,
+      detail: p.detail,
       smallPx: 16 * p.size * unit, // half the width of the window that looks for small shapes, in this target's pixels
     });
     const flow = this.flow.texture,
@@ -1125,7 +1315,8 @@ export class Painter {
     const widthPx = 36 * s * unit,
       lengthPx = 92 * s * p.length * unit,
       spacing = new THREE.Vector4(...SPACING).multiplyScalar(s * unit),
-      coverage = p.coverage;
+      coverage = p.coverage,
+      hex = (c: number) => new THREE.Color().setHex(c, THREE.LinearSRGBColorSpace); // display colours, as in the picture
     const [cur, nxt] = this.state;
     this.set(this.mCount, { ...surf, s0: cur.textures[0], rows, spacing, coverage });
     const cc = r.getClearColor(new THREE.Color()),
@@ -1147,6 +1338,7 @@ export class Painter {
       ldr,
       flow,
       cnt: this.count.texture,
+      painted: this.paint.textures[0], // still the last frame's
       rows,
       dt,
       frame: this.frame,
@@ -1154,6 +1346,10 @@ export class Painter {
       repaint: p.repaint,
       variety: p.variety,
       widthPx,
+      line: p.line,
+      linePx: 8 * s * unit,
+      byColour,
+      ink: hex(p.ink),
       right,
       up,
       wipe,
@@ -1165,11 +1361,14 @@ export class Painter {
     r.clear(false, true, false);
     this.run(this.m.mUnder, this.paint, {
       ldr,
-      ground: new THREE.Color().setHex(p.ground, THREE.LinearSRGBColorSpace),
+      ground: hex(p.ground),
+      bare: p.bare,
     });
-    // Only pictures without object ids need strokes to stop at a change of colour, so scenes do not pay for it.
-    if (byColour > 0 !== 'BY_COLOUR' in this.mStroke.defines) {
-      const on = byColour > 0 ? { BY_COLOUR: '' } : {};
+    // Only pictures without object ids need strokes to stop at a change of colour, and only some styles change what is
+    // seen, so the others do not pay for it.
+    const byHand = p.mass || p.lift || p.tint || p.broken || p.mute || p.lost || p.line || p.body,
+      on = { ...(byColour > 0 && { BY_COLOUR: '' }), ...(byHand && { LOOK: '' }) };
+    if ('BY_COLOUR' in on !== 'BY_COLOUR' in this.mStroke.defines || 'LOOK' in on !== 'LOOK' in this.mStroke.defines) {
       this.mStroke.defines = on;
       this.mCore.defines = { ...on, CORE: '' };
       this.mStroke.needsUpdate = this.mCore.needsUpdate = true;
@@ -1206,6 +1405,15 @@ export class Painter {
       vary: p.vary,
       variety: p.variety,
       loose: p.loose * unit,
+      mass: p.mass,
+      lift: p.lift,
+      tint: p.tint,
+      lights: hex(p.lights),
+      shades: hex(p.shades),
+      broken: p.broken,
+      mute: p.mute,
+      lost: p.lost,
+      body: p.body,
     });
     r.render(this.sStroke, this.cam1);
   }

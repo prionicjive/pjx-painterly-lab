@@ -9,7 +9,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Reads colour, position, surface direction and motion from each frame.
 - Each stroke remembers a spot in the world and rides and turns with that surface. New ones appear only where coverage thins. There are about 60,000-200,000, depending on the picture and brush.
 - Paint thickness, canvas texture and colour grading are post-processing.
-- Styles: Dabs, Swirl, Knife, Dry.
+- Styles: Dabs, Swirl, Knife and Dry paint the colours they see. Sunlit, Blocks, Contour and Lamplit also change them; see "Painting styles".
 
 ## Prototype findings
 
@@ -18,7 +18,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Known weak spots
 
-- Fast-moving limbs get ragged, and leave a rim of bare canvas behind them.
+- Fast-moving limbs get ragged. The rim of bare canvas behind them is about a third of what it was.
 - Lines thinner than the finest brush break into dashes, and things seen through glass break up.
 - Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
@@ -200,6 +200,53 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 - Two brushes became the default after this run: 1.7 ms faster with small brushes and 0.3 ms slower in Swirl. Dabs at size 1 has not been timed with two, nor anything on the RTX 4080.
 - Skipping saves a third of a Swirl frame but only about a tenth with small brushes. There, most of the gain came from fewer pieces and less data per pixel.
 - Fewer shaded pixels is not the whole story: a third brush shades fewer still, but working out its many strokes twice costs more than that saves when they are small.
+
+## Painting styles
+
+27 December 2026, 480 x 270, `tools/capture.mjs`. Four looks built from the same strokes. Nothing is tuned for a scene.
+
+| Style | What it does |
+|---|---|
+| Sunlit | Short touches that differ in hue but not lightness, violet darks, no black |
+| Blocks | Large flat strokes, about five values, red canvas showing through |
+| Contour | Dark blue outlines around flat, strong colour, long curving strokes |
+| Lamplit | Earth colours, thick lights over thin darks, edges lost where both sides are dark |
+
+| Style, scene | Bare canvas | Strokes | Layers | Follows | Slide | Usual slip |
+|---|---|---|---|---|---|---|
+| Dabs, Ballroom | 0.5% | 99,000 | 17.3 | 0.48 | 0.02 | 1.8° |
+| Sunlit, Ballroom | 0.7% | 92,000 | 11.9 | 0.49 | 0.01 | 1.9° |
+| Sunlit, Valley | 0.4% | 97,000 | 12.9 | 0.54 | 0.00 | 2.6° |
+| Blocks, Ballroom | 0.5% | 25,000 | 11.7 | 0.55 | 0.00 | 1.9° |
+| Blocks, Valley | 0.5% | 27,000 | 12.4 | 0.59 | 0.00 | 2.3° |
+| Contour, Ballroom | 0.0% | 82,000 | 33.4 | 0.42 | 0.01 | 1.9° |
+| Contour, Valley | 0.0% | 87,000 | 34.6 | 0.50 | 0.00 | 2.3° |
+| Lamplit, Ballroom | 0.1% | 66,000 | 22.9 | 0.59 | 0.11 | 1.8° |
+| Lamplit, Valley | 0.1% | 70,000 | 24.8 | 0.60 | 0.01 | 2.4° |
+
+- Adding them left Dabs and Swirl identical, pixel for pixel.
+- Broken colour at full strength reads as confetti and hides the form. A bit under half is enough.
+- Stepped values need little randomness between strokes. With more, dark areas turned into a chequer of black and grey.
+- Outlines swallowed flower stems and petals until they were made finer on small shapes and left off where both sides fall away.
+- Lamplit's higher slide score is probably the canvas texture under its thin darks, which is fixed to the screen. This was not isolated.
+- The bare rim behind fast figures shows more where the canvas colour is strong, as in Blocks.
+- They also work from a finished picture alone, with coverage as good. Contour then gets fewer and thinner lines, only where the colour changes strongly.
+- All four pass 60 fps on the M5 laptop. Ballroom at 1718 x 1222, one run, with the fix below: Blocks 7.3 ms (137 fps), Sunlit 9.5 (105), Dabs 10.0 (100), Lamplit 10.6 (95), Contour 11.9 (84), Swirl 13.3 (75). Not timed on the RTX 4080.
+
+## Filling what a moving shape uncovers
+
+28 December 2026, Ballroom, 640 x 360, camera still, 30 steps a second. Share of bare canvas where the object seen changed within the last 0.2 s.
+
+| | Before | After |
+|---|---|---|
+| Dabs | 2.3% | 0.7% |
+| Blocks | 2.6% | 0.9% |
+| Contour | 0.5% | 0.2% |
+
+- The rim behind a moving figure came from counting strokes by screen cell: the figure's own strokes fill the cell, so the strip beside it looked full. Empty slots now also try 12 random places for canvas left bare in the last frame, and those strokes start half laid.
+- Layers, stroke counts, slide, follows and slip did not change (Dabs in Ballroom and Valley, Blocks and Contour in Ballroom).
+- Outlines on moving figures are fuller, because strokes now take the ink colour about three times faster and lines on small shapes are slightly thicker. They still break in places.
+- Frame time on the M5 laptop, one run, against the run in "Skipping buried paint" about an hour and a half earlier: Dabs at size 1 took 2% longer in the three scenes (Ballroom 10.0 against 9.8 ms), Swirl 7% (13.3 against 12.4) and Dabs at size 0.6 11% (15.0 against 13.5). The runs were not back to back, so how much of this is the change is not known. A likely cause with small brushes is the extra places that each empty slot tries. Everything still passes 60 fps.
 
 ## Ideas, not yet tried
 

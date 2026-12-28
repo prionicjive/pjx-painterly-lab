@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Blinkers, FrameReader, type Given } from './frame-reader';
 import { GpuTimer } from './gpu-timer';
 import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
-import { Painter, STYLES, type StyleName, type View } from './painter';
+import { Painter, STYLE_NAMES, STYLES, type StyleName, type View } from './painter';
 import { dancers } from './scenes';
 import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
@@ -146,7 +146,7 @@ function start(): void {
   };
   pick('given', GIVEN, blinkers.given, setGiven);
   pick<View>('view', { strokes: 'Painted', scene: 'Original' }, 'strokes', (v) => (view = v));
-  pick<StyleName>('style', { Dabs: 'Dabs', Swirl: 'Swirl', Knife: 'Knife', Dry: 'Dry' }, style, setStyle);
+  pick<StyleName>('style', STYLE_NAMES, style, setStyle);
   $<HTMLInputElement>('size').value = String(painter.p.size);
   $<HTMLInputElement>('size').oninput = (e) => (painter.p.size = +(e.target as HTMLInputElement).value);
   $('full').onclick = () => void $('stage').requestFullscreen();
