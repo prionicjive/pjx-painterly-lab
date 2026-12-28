@@ -1,4 +1,4 @@
-# pjx-painterly
+# pjx-painterly-lab
 
 Any three.js scene, painted live with brushstrokes that stick to its surfaces.
 
