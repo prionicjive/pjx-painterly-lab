@@ -4,18 +4,31 @@
   "license": "UNLICENSED",
   "version": "0.1.0",
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib"
+  ],
+  "sideEffects": false,
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "check": "tsc --noEmit && vite build"
+    "check": "tsc --noEmit && vite build && npm run build:lib",
+    "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json",
+    "prepare": "npm run build:lib"
   },
   "devDependencies": {
     "@types/three": "~0.180.0",
+    "three": "~0.180.0",
     "typescript": "~5.7.2",
     "vite": "^6.4.6"
   },
-  "dependencies": {
-    "three": "~0.180.0"
+  "peerDependencies": {
+    "three": ">=0.180.0"
   }
 }

@@ -286,7 +286,6 @@ function start(): void {
   const applyStyle = (k: StyleName) => {
     st.style = k;
     Object.assign(painter.p, STYLES[k], { repaint: 0 });
-    painter.brushDirty = true;
   };
   buttons(
     'style',
@@ -600,7 +599,6 @@ function start(): void {
     show(keptScene);
     Object.assign(st, kept);
     Object.assign(painter.p, settings);
-    painter.brushDirty = true;
     button.disabled = $<HTMLButtonElement>('share').disabled = manual = false;
     size(); // in case the window changed meanwhile
     sync();

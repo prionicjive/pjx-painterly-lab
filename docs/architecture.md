@@ -116,13 +116,18 @@ Styles that use none of the first three, or `body`, compile without that code (`
 
 ## Using it elsewhere
 
-- Set `brushDirty = true` after changing `dry` or `square`. The other settings are live.
+- `Painterly` (`src/painterly.ts`) is what other projects use, and `src/index.ts` is all they can import. It wraps `Painter` with the size, the time between frames, `AutoQuality` and the renderer's own tone mapping. The lab pages use `Painter` directly, for its views and tests.
+- `npm run build:lib` makes `lib/`: one module with three.js left out, and types. `prepare` runs it, so it also works when npm installs the repository from git. Imports inside the package end in `.js`, so that the types resolve in any project.
+- `tools/package-check.mjs` packs it, installs it with `examples/minimal` in an outside folder and tries it. Run it after changing `Painterly`, what `Painter` creates or restores, or the packaging.
+- `scale` 0 is judged from the first frame after `repaint`: the median distance of what the camera sees. In ten lab scenes that was 0.8 to 1.9 times the value set by hand.
+- After a lost WebGL context, three.js makes the textures again but empty, so the painter starts from a blank canvas.
 - It needs a `PerspectiveCamera` and `EXT_color_buffer_float`.
-- It does its own tone mapping and ignores the renderer's.
+- `Painter` has its own tone mapping, which the lab pages use. `followTone` switches to the renderer's.
 - Lines, points and sprites leave no surface data, so whatever is behind them carries the strokes. Solid sprites, such as flat trees, are therefore painted onto the background.
 - A see-through material with its own shader counts as an effect if it leaves no depth, and as solid if it does.
 - For a mesh with several materials, only the first one's side and alpha cut-out are used.
-- There is no `dispose()` yet.
+- `dispose()` must free anything new that `Painter` makes: targets in `rts`, materials returned by `makeMaterials`, and geometries. The surface pass keeps a copy of each skeleton's bones, which goes when the skeleton is disposed of. three.js also keeps a second program for each of the scene's materials, because they are drawn into a target. Those go with the materials.
+- `FrameReader`, `Blinkers` and `OutsidePainter` have no `dispose()` yet, and are not part of the package.
 
 ## Painting a finished picture
 

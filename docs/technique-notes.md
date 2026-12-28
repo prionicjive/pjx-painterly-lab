@@ -454,6 +454,17 @@ Ballroom and Valley in Dabs, 480 x 270, `tools/capture.mjs`, scene and camera mo
 - **No frame times yet.** The saving at each level has not been measured on any GPU, and nothing has been tried on a real phone. From the M5 timings above, a guess is 17% less time at level 4, 36% at 3, 51% at 2 and 62% at 1. `tools/quality.mjs` uses that guess to run the automatic setting against made-up devices. The speed test on the lab page now times each level.
 - In those made-up runs it settles within 2-10 s in most cases. Where a device sits between two levels, it tries the better one about six times in five minutes, for 1-3 s each.
 
+## In other projects
+
+28 December 2026. `Painterly` puts the painter in any three.js project with one call. Checked by `tools/package-check.mjs` with three.js 0.180, 0.184 and 0.188, installed outside this repository:
+
+- **Colors.** With canvas, relief and grading off, the painting's average color is within 2 levels of 255 of what `renderer.render` gives, with AgX tone mapping and exposure 1.3.
+- **Nothing left behind.** After `dispose`, the GPU holds as many textures, buffers and programs as before, also with a skinned mesh, glass and changes of size and quality.
+- **Nothing changed.** The renderer, camera and scene have the same state after a frame, also with a render target and an override material.
+- **A lost WebGL context** comes back with the same average color (within 1 level).
+- The lab page paints the same as before, pixel for pixel (Dabs in Tabletop, Contour in Ballroom, Swirl in Glass).
+- Frame time was not measured. Per frame it adds only a few comparisons, and one small read from the GPU on the first frame.
+
 ## Ideas, not yet tried
 
 - Broader strokes with distance, so the background gives way to the subject.

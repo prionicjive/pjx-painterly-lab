@@ -6,12 +6,14 @@ Any three.js scene, painted live with brushstrokes that stick to its surfaces.
 npm install
 npm run dev      # local server with hot reload
 npm run build    # type-check, then build to dist/
+npm run build:lib  # the renderer alone, for other projects, to lib/
 npm run check    # what to run before pushing
 ```
 
 ## Layout
 
 - `src/painter.ts`: the renderer. It reads only colour, world position, normal and surface motion, so scenes need no setup.
+- `src/painterly.ts`, `src/index.ts`: what other projects import. It wraps the painter and looks after size, timing and quality.
 - `src/frame-reader.ts`: paints from a finished picture instead of a scene, by finding its motion.
 - `src/outside.ts`: shared windows, videos and pictures from outside three.js, for both pages.
 - `src/frames.ts`, `frames.html`: the page that paints a game window, a video or a picture.
@@ -22,36 +24,54 @@ npm run check    # what to run before pushing
 - `src/gpu-timer.ts`, `src/speed-test.ts`, `src/speed-report.ts`: GPU time for each part of a frame, and the results shown and copied.
 - `tools/capture.mjs`: pictures and measurements for before-and-after comparisons.
 - `tools/quality.mjs`: tries the automatic quality on made-up devices.
+- `examples/minimal`: the smallest project that uses it. `tools/package-check.mjs` installs and tries it.
 - `src/main.ts`, `src/style.css`, `index.html`: the lab page and its controls.
 - `docs/`: [how the renderer works](docs/architecture.md), [technique notes](docs/technique-notes.md) and the [roadmap](docs/roadmap.md).
 
-## Using the painter in another project
+## Using it in another project
 
-```ts
-import { Painter, STYLES } from './painter';
+It is not on npm. Install it from GitHub, next to three.js 0.180 or newer (tried with 0.180, 0.184 and 0.188):
 
-const painter = new Painter(renderer); // a THREE.WebGLRenderer
-painter.setSize(width, height);
-Object.assign(painter.p, STYLES.Swirl);
-
-// each frame, instead of renderer.render(scene, camera)
-painter.render(scene, camera, deltaSeconds, 'strokes');
+```
+npm install three github:prionicjive/pjx-painterly-lab
 ```
 
-To keep it smooth on slower devices, let `AutoQuality` choose how much work goes into each frame:
+Then call it where you called `renderer.render`:
 
 ```ts
-import { AutoQuality, LEVELS } from './quality';
+import { Painterly } from 'pjx-painterly';
 
-const auto = new AutoQuality();
+const painterly = new Painterly(renderer, { style: 'Swirl' }); // your THREE.WebGLRenderer
 
-// each frame, before painter.render, with the milliseconds since the last frame
-painter.setQuality(LEVELS[auto.step(milliseconds, painter.settling)]);
+renderer.setAnimationLoop(() => {
+  painterly.render(scene, camera); // instead of renderer.render(scene, camera)
+});
 ```
+
+That is all it needs. It follows the canvas size, pixel ratio, tone mapping and exposure of your renderer, and lowers its quality on slower devices. [examples/minimal](examples/minimal) is a whole project to copy.
+
+| | |
+|---|---|
+| `new Painterly(renderer, options)` | `style`: a name or your own `BrushStyle` (`Dabs`). `quality`: `auto`, `full`, `medium` or `low` (`auto`). `maxPixels`: the most to paint at full quality (2.1 million). Throws if the device cannot do it |
+| `render(scene, camera, seconds?)` | Paints one frame, on the canvas or into the current render target. Give `seconds` only to step at a fixed rate |
+| `setStyle(style)` | Dabs, Swirl, Knife, Dry, Sunlit, Blocks, Contour, Lamplit, or your own. `STYLES` has their settings, to start from |
+| `settings` | Every brush, color and canvas setting, live: `painterly.settings.size = 0.6` |
+| `quality` | Can be changed at any time |
+| `repaint()` | Starts from a blank canvas. Use it after switching scenes |
+| `dispose()` | Frees everything it holds on the GPU. Your renderer and scene stay as they are |
+
+Things to know:
+
+- Call it on every frame, even when nothing moves, because the canvas takes about 2 seconds to fill.
+- To stop painting for a while, just call `renderer.render` again.
+- Each painter remembers one view. For two views at once, make two.
+- Into a render target it writes finished display colors, so any later effects should not tone map or convert them again.
+- Tone mapping also applies to a plain background color, which three.js leaves out. With `NoToneMapping`, the default, there is no difference.
+- The painting is opaque, so a page behind a see-through canvas does not show.
 
 ## Known limits
 
 - Motion from morph targets and custom vertex shaders is not tracked, so strokes there are replaced instead of carried.
 - Paint on a see-through thing sits on what is behind it, so it moves with that.
 - Draco-compressed GLBs do not open.
-- It needs `WebGLRenderer`, not `WebGPURenderer`.
+- It needs `WebGLRenderer`, not `WebGPURenderer`, and a `PerspectiveCamera`.

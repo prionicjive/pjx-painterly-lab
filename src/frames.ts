@@ -146,7 +146,6 @@ function start(): void {
     style = k;
     Object.assign(painter.p, STYLES[k]);
     $<HTMLInputElement>('size').value = String(painter.p.size);
-    painter.brushDirty = true;
     painter.repaint();
     auto.reset();
   };

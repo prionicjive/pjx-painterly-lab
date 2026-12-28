@@ -10,7 +10,7 @@
 // Route "post": anisotropic Kuwahara filter + bristle texture dragged along the same flow field.
 // Both end in the same finishing pass (paint relief, canvas, colour grade).
 import * as THREE from 'three';
-import type { PassTimer } from './gpu-timer';
+import type { PassTimer } from './gpu-timer.js';
 
 const N = 256, // strokes in one row of the pool
   SIZES = [1.25, 0.5, 0.25, 0.125], // the four brushes, broad to finest, as shares of the brush width
@@ -87,6 +87,15 @@ export interface Quality {
   coverage: number;
 }
 export const FULL_QUALITY: Quality = { pixels: 1, samples: 4, broader: 1, coverage: 1 };
+/** three.js's tone mappings, by the function each has in its shaders. A custom one, or none, only clips. */
+const TONES: Partial<Record<THREE.ToneMapping, string>> = {
+  [THREE.LinearToneMapping]: 'LinearToneMapping',
+  [THREE.ReinhardToneMapping]: 'ReinhardToneMapping',
+  [THREE.CineonToneMapping]: 'CineonToneMapping',
+  [THREE.ACESFilmicToneMapping]: 'ACESFilmicToneMapping',
+  [THREE.AgXToneMapping]: 'AgXToneMapping',
+  [THREE.NeutralToneMapping]: 'NeutralToneMapping',
+};
 const SETTLE = 1; // seconds that a change of quality takes to show in the strokes
 
 /** Everything the painter reads to paint one frame. `render` makes it from a scene; `FrameReader` from a bare picture. */
@@ -442,9 +451,16 @@ void main(){ if((uSide==0&&!gl_FrontFacing)||(uSide==1&&gl_FrontFacing))discard;
 
   const mResolve = pass(
     `uniform sampler2D src; uniform float exposure;
+#include <tonemapping_pars_fragment>
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
-void main(){vec3 c=aces(max(texture(src,uv).rgb,0.)*exposure*.8);c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));o0=vec4(c,1.);}`,
-    { src: t, exposure: 1 },
+void main(){vec3 c=max(texture(src,uv).rgb,0.);
+#ifdef TONE
+ c=TONE(c);
+#else
+ c=aces(c*exposure*.8);
+#endif
+ c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));o0=vec4(c,1.);}`,
+    { src: t, exposure: 1, toneMappingExposure: 1 },
   );
 
   // Structure tensor of colour AND form, so strokes follow a curved wall even when it is one flat colour.
@@ -1049,11 +1065,14 @@ void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.
 }
 
 export class Painter {
-  /** Live settings. After changing `dry` or `square`, set `brushDirty`. */
+  /** Live settings. */
   readonly p: PaintSettings;
-  /** Rough size of the scene in world units; sets the scale of the Swirl flow. */
-  scale = 1;
-  brushDirty = true;
+  /** Rough size of the scene in world units; sets the scale of the Swirl flow. 0 = judge it from the first frame after `repaint`. */
+  scale = 0;
+  /** Follow the renderer's tone mapping and exposure, instead of the painter's own. */
+  followTone = false;
+  /** The most pixels to paint at full quality. A larger picture is painted at this size and finished at its own. */
+  maxPixels = Infinity;
   /** Most strokes the painter may keep. Where a small brush would need more, it paints with a slightly larger one. */
   maxStrokes = 262144;
   /** Edge smoothing (MSAA) for the picture under the paint. Takes effect at the next `setSize`. `Quality` can lower it. */
@@ -1077,6 +1096,10 @@ export class Painter {
   /** Drop the rows of the pool that the new quality has no use for, once it has settled. */
   private trim = false;
   private sinceReset = 0;
+  /** What `scale` was judged to be, or 0 until something can be seen. */
+  private judged = 0;
+  /** The `dry` and `square` that the brush texture was made with. */
+  private brushed = [NaN, NaN];
   private wipe = true;
   private nextId = 1;
   private readonly r: THREE.WebGLRenderer;
@@ -1086,6 +1109,7 @@ export class Painter {
   private readonly prev = new WeakMap<THREE.Object3D, Previous>();
   private readonly ids = new WeakMap<THREE.Object3D, number>();
   private readonly bones = new WeakMap<THREE.Skeleton, THREE.DataTexture>();
+  private readonly boneTextures = new Set<THREE.DataTexture>();
   private readonly f = (type: THREE.TextureDataType, o: THREE.RenderTargetOptions = {}): THREE.RenderTargetOptions => ({
     type,
     format: THREE.RGBAFormat,
@@ -1163,7 +1187,23 @@ export class Painter {
     } = makeStrokes());
     this.resizePool(SIZES.map(() => 1));
     this.setSize(1280, 720);
+    renderer.domElement.addEventListener('webglcontextrestored', this.restored);
   }
+
+  /** Free everything the painter keeps on the GPU. Do not use it afterwards. The renderer and the scenes are not touched. */
+  dispose(): void {
+    this.r.domElement.removeEventListener('webglcontextrestored', this.restored);
+    for (const t of [...this.rts, ...this.state, this.count, this.brush, ...this.boneTextures]) t.dispose();
+    this.boneTextures.clear();
+    for (const m of [...Object.values(this.m), this.mCount, this.mStroke, this.mCore]) m.dispose();
+    const points = this.sCount.children[0] as THREE.Points;
+    for (const g of [this.quad.geometry, points.geometry, ...this.ribbons]) g.dispose();
+  }
+  /** The browser took the GPU away for a while. three.js makes the textures again, but empty. */
+  private readonly restored = (): void => {
+    this.brushed = [NaN, NaN];
+    this.repaint();
+  };
 
   /** Change how much work goes into each frame. The strokes stay, and ease over to their new size and number. */
   setQuality(quality: Quality): void {
@@ -1183,7 +1223,7 @@ export class Painter {
   /** Size of the visible picture, in pixels. */
   setSize(w: number, h: number): void {
     const big = (n: number, k: number) => Math.max(16, Math.round(n * k * OVER)),
-      k = Math.sqrt(this.quality.pixels),
+      k = Math.sqrt(this.quality.pixels * Math.min(1, this.maxPixels / (w * h))),
       samples = Math.min(this.samples, this.quality.samples);
     this.seen = [w, h];
     this.full = [big(w, 1), big(h, 1)];
@@ -1314,6 +1354,7 @@ export class Painter {
   /** Wipe the canvas and paint it again from blank. */
   repaint(): void {
     this.sinceReset = 0;
+    this.judged = 0;
     this.wipe = true;
   }
 
@@ -1370,6 +1411,15 @@ export class Painter {
           pb = new THREE.DataTexture(sk.boneMatrices.slice(), width, height, THREE.RGBAFormat, THREE.FloatType);
           pb.needsUpdate = true;
           this.bones.set(sk, pb);
+          // Ours goes when the skeleton's own does.
+          const copy = pb,
+            gone = () => {
+              live.removeEventListener('dispose', gone);
+              copy.dispose();
+              this.boneTextures.delete(copy);
+            };
+          this.boneTextures.add(copy);
+          live.addEventListener('dispose', gone);
         }
       }
       o.onBeforeRender = () => {
@@ -1389,6 +1439,7 @@ export class Painter {
       };
     });
     const bg = scene.background,
+      over = scene.overrideMaterial,
       sh = r.shadowMap.autoUpdate,
       cc = r.getClearColor(new THREE.Color()),
       ca = r.getClearAlpha();
@@ -1420,6 +1471,7 @@ export class Painter {
       }
     }
     scene.background = bg;
+    scene.overrideMaterial = over;
     r.shadowMap.autoUpdate = sh;
     r.setClearColor(cc, ca);
     const done = new Set<THREE.Skeleton>();
@@ -1438,6 +1490,22 @@ export class Painter {
       }
     }
     for (const o of hidden) o.visible = true;
+  }
+
+  /** Rough size of the scene: the middle distance of what the camera sees, from a few rows of the picture. 1 if it sees nothing. */
+  private judge(camera: THREE.PerspectiveCamera): number {
+    if (this.judged) return this.judged;
+    const { w, h } = this,
+      eye = new V3().setFromMatrixPosition(camera.matrixWorld),
+      row = new Float32Array(w * 4),
+      far: number[] = [];
+    for (let i = 1; i < 8; i++) {
+      this.r.readRenderTargetPixels(this.gRT, 0, Math.floor((h * i) / 8), w, 1, row);
+      for (let x = 0; x < w * 4; x += 16)
+        if (row[x + 3] > 0.5) far.push(Math.hypot(row[x] - eye.x, row[x + 1] - eye.y, row[x + 2] - eye.z));
+    }
+    this.judged = far.sort((a, b) => a - b)[far.length >> 1] ?? 0;
+    return this.judged || 1;
   }
 
   /** Draw one frame. Call this instead of `renderer.render()`. `split` (0 to 1) places the divider in 'compare'. */
@@ -1470,7 +1538,13 @@ export class Painter {
     r.setRenderTarget(this.sceneRT);
     r.clear();
     r.render(scene, camera);
-    this.run(this.m.mResolve, this.ldr, { src: this.sceneRT.texture, exposure });
+    const { mResolve } = this.m,
+      tone = this.followTone ? (TONES[tm] ?? 'saturate') : undefined;
+    if (mResolve.defines.TONE !== tone) {
+      mResolve.defines = tone ? { TONE: tone } : {};
+      mResolve.needsUpdate = true;
+    }
+    this.run(mResolve, this.ldr, { src: this.sceneRT.texture, exposure, toneMappingExposure: r.toneMappingExposure });
     if (view === 'scene') {
       this.run(this.m.mCopy, target, { src: this.ldr.texture });
       restore();
@@ -1495,7 +1569,7 @@ export class Painter {
         up,
         far: camera.far,
         pixel: 2 / (camera.projectionMatrix.elements[5] * this.h),
-        scale: this.scale,
+        scale: this.scale || this.judge(camera),
         byColour: 0,
       };
     this.paintFrame(this.filter ? this.filter(frame) : frame, dt, view, split, target);
@@ -1599,9 +1673,9 @@ export class Painter {
       coverage = p.coverage * this.thinner,
       { size: s, keep } = this.fitPool(Math.max(0.6, size), coverage, unit),
       rows = this.rows.slice(1);
-    if (this.brushDirty) {
+    if (this.brushed[0] !== p.dry || this.brushed[1] !== p.square) {
       this.run(this.m.mBrush, this.brush, { dry: p.dry, square: p.square });
-      this.brushDirty = false;
+      this.brushed = [p.dry, p.square];
     }
     this.timer?.mark('Update strokes');
     const widthPx = 36 * s * unit,

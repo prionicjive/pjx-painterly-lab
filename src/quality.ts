@@ -6,7 +6,7 @@
 //
 // It only looks at how far apart frames are. That works in every browser, but it cannot see how much time is left over
 // when frames wait for the display. So the only way to know whether a better level fits is to try it for a moment.
-import { FULL_QUALITY, type Quality } from './painter';
+import { FULL_QUALITY, type Quality } from './painter.js';
 
 /** From full quality down. Resolution goes first, because paint hides it best. Then strokes get broader and fewer. */
 export const LEVELS: readonly Quality[] = [
