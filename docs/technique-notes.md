@@ -20,7 +20,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 - Fast-moving limbs get ragged. The rim of bare canvas behind them is about a third of what it was.
 - Lines about a pixel wide are thinner than in the picture and still have gaps, mostly over busy backgrounds. See "Spokes, clear glass and grass".
-- Very small shapes that a scene's own shader moves lose their strokes, and large fast ones leave a bare rim. See "Unfamiliar scenes".
+- Swarms of shapes only a few pixels wide still show some bare canvas between them. See "Swarms and flocks".
 - Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
 ## Stroke measurements
@@ -543,7 +543,7 @@ The lab scenes did not change beyond chance. `tools/capture.mjs`, Dabs, 640 x 36
 
 What stays unfixed:
 
-- **Thousands of tiny shapes spun by a shader** (buffergeometry_instancing) went from no bare canvas to 11%. The colors are far closer, but strokes cannot follow a motion that three.js does not know.
+- (Improved since, like the next one: see "Swarms and flocks".) **Thousands of tiny shapes spun by a shader** (buffergeometry_instancing) went from no bare canvas to 11%. The colors are far closer, but strokes cannot follow a motion that three.js does not know.
 - **Large birds flown by a shader** (gpgpu_birds_gltf) leave a patch of bare canvas behind them, 1.0% of the picture against none. Before, that place was covered by smeared paint.
 - **Strokes on sprites are replaced more often** (stay went from 96 to 87%), because they now ride the sprites instead of the background.
 - **Pages that draw in several steps**, such as with effects or outlines, were not painted properly. They now are; see "Pages that draw in several steps".
@@ -608,6 +608,44 @@ What stays unfixed:
 - **Very small text and dots** drawn by an effect blur, as they do anywhere.
 - **Frame time has not been measured.** The page's own steps cost what they did. Painting adds a copy of the canvas, but skips drawing the scene once more with smoothing. The lab's speed test now has two lines for it, "with effects" and "with effects, not painted". Their difference is what painting costs.
 - Not tried: real GPUs, Firefox, Safari, and effects from other libraries, such as pmndrs/postprocessing.
+
+## Swarms and flocks
+
+28 December 2026. Two of three.js r180's example pages were left weak by "Unfamiliar scenes": 50,000 small triangles spun by a shader (buffergeometry_instancing), and a flock of flamingos whose places are worked out on the GPU (gpgpu_birds_gltf). The reasons, and what changed:
+
+- **The painter did not know how a shader moves things.** Now the shader runs twice, the second time with last frame's values, so it tells its own motion. On four such pages that motion was right, to within 2 pixels, for 83-98% of the pixels sampled. The rest were mostly places that had just come into view, or so it seems; this was not split up further.
+- **Strokes lost shapes that move far in one frame.** A stroke reads the motion at its old place. A bird that has moved half its own width is no longer there, and the sky tells nothing. A stroke that finds nothing now looks around for its shape, and takes a find only if it was where the stroke was. On the biggest birds, about 85-90% of the strokes now last from one frame to the next, against 20-30% before. Known motion alone gave 40-50%.
+- **The sky then thinned out between the shapes**, because a stroke went as soon as its middle was covered. The picture got too bright on dark backgrounds. Sky strokes now stay while there is sky within their reach.
+- **Covered paint no longer counts** when the painter decides where strokes are missing.
+
+`tools/examples.mjs`, Dabs, untouched pages. "Color" and "stay" are as in "Unfamiliar scenes".
+
+| Page, size | Bare canvas, before / after | Color, before / after | Stay, before / after |
+|---|---|---|---|
+| Triangles, 480 x 270 | 11.1 / 4.7% | 7.0 / 8.3 | 83 / 96% |
+| Triangles, 800 x 450 | 11.4 / 4.3% | 9.5 / 10.0 | 83 / 96% |
+| Flamingos, 480 x 270 | 0.9 / 0.2% | 4.5 / 5.1 | 83 / 87% |
+| Flamingos, 800 x 450 | 1.1 / 0.2% | 8.4 / 8.9 | 80 / 85% |
+| 22 other pages, average | 0.04 / 0.04% | 4.9 / 4.8 | 94 / 94% |
+
+- The gain is plain to see on the flamingos: wings that were bare canvas are now painted. On the triangles it is slight in a still.
+- Color is a little further off on both pages, because more paint now sits on the shapes and spreads slightly past them.
+- A big bird that enters the view at full speed still shows bare canvas for a few frames, until strokes are laid.
+
+The lab scenes, `tools/capture.mjs`, 480 x 270, Dabs unless noted:
+
+| Scene | Bare canvas, before / after | Layers, before / after | Follows, before / after | Usual slip, before / after |
+|---|---|---|---|---|
+| Ballroom | 0.4 / 0.2% | 17.4 / 17.3 | 0.50 / 0.50 | 1.6 / 1.6° |
+| Ballroom, Contour | 0.0 / 0.0% | 33.3 / 33.3 | 0.41 / 0.42 | 1.5 / 1.6° |
+| Knight | 0.4 / 0.3% | 16.0 / 16.5 | 0.58 / 0.60 | 0.5 / 0.5° |
+| Garden | 0.9 / 0.7% | 13.5 / 13.8 | 0.44 / 0.44 | 0.7 / 0.8° |
+| Campfire | 0.1 / 0.1% | 17.2 / 17.3 | 0.52 / 0.52 | not measured |
+
+- Slide stays at 0.00 in all of them.
+- **Frame time has not been measured**, because this ran without a GPU. The added work is a second run of vertex shaders that a page wrote itself, up to 72 more surface reads for a stroke that has lost its surface, up to four for a covered sky stroke, and three reads for every stroke when strokes are counted. Only the last is paid in every scene.
+- Not known: shaders that read a texture overwritten in place, or attributes other than `position` that the page changes. There, strokes stay on the surface as before.
+- **Tried and dropped, for a fade between two scenes** (webgl_postprocessing_transition): strokes that also stop where the picture's color changes, as for a finished picture. Color went from 12.7 to 10.8, but bare canvas from 0.4 to 2.3%, and it looked much the same.
 
 ## Ideas, not yet tried
 

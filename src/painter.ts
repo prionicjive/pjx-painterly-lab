@@ -429,7 +429,7 @@ ${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textu
     SURF +
       CELL +
       LAYER +
-      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform mat4 VP0;uniform ivec4 keep;uniform vec3 right,up,ink;
+      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour,reach;uniform bool wipe;uniform mat4 VP0;uniform ivec4 keep;uniform vec3 right,up,ink;
 ${THIN}// The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
 vec3 laid(float t,S s){vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
@@ -484,18 +484,26 @@ float make(vec2 uv,vec3 c,int L,vec2 x){float calm=L==3?0.:1.-smoothstep(.9,2.2,
 void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-(L==0?0:rows[L-1])>=keep[L];   // in a row that is about to go
  vec4 a=texelFetch(s0,ij,0),b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);float life=wipe?0.:a.w;
  vec4 rnd=rnd4(ij,frame,0);
- if(life!=0.){vec3 P=a.xyz;bool ok=false,mark=L==3&&c.w>=.25&&c.w<.5;   // mark: laid on a line or a dot, see below
+ if(life!=0.){vec3 P=a.xyz;bool ok=false,behind=false,mark=L==3&&c.w>=.25&&c.w<.5;   // mark: laid on a line or a dot, see below
   vec2 q=proj(P).xy;S s=surf(q),now=s;
   if(distance(P,cam)>skyR*.8){ok=s.id<.5;
    // Without perspective every pixel looks the same way, so a sky would rush past at the least turn. Keep it on the screen.
    if(back>0.&&VP0!=VP){vec4 h=VP0*vec4(P,1.);P=skyP(h.xy/h.w*.5+.5);}
-   P=cam+normalize(P-cam)*skyR;q=proj(P).xy;}
+   P=cam+normalize(P-cam)*skyR;q=proj(P).xy;
+   // Its middle is covered, but it still shows in the gaps between small shapes, as between leaves or in a flock. So it stays,
+   // as it is, while there is sky within its reach.
+   if(!ok)for(int i=0;i<4&&!ok;i++)ok=behind=surf(q+(vec2(i&1,i>>1)-.5)*widthPx*SIZES[L]/res).id<.5;}
   else{float w=proj(P).z,tol=pxW*w*4./max(.2,dot(s.N,normalize(cam-s.P)));
    float e0=s.id<.5?1e9:distance(s.P-s.D,P)+length(s.D)*.01;vec3 D=s.D;     // e0: still under the same pixel?
    vec2 q1=q;vec3 was=vec3(0.);S s1=s;for(int i=0;i<3&&D!=was;i++){was=D;q1=proj(P+D).xy;s1=surf(q1);D=s1.D;}   // done once it settles, which is at once where nothing moves
    float e1=s1.id<.5?1e9:distance(s1.P-s1.D,P);
    if(e0<=e1){D=s.D;s1=s;e1=e0;}
    if(mark&&e1>=tol){for(int i=0;i<9;i++){S o=surf(q1+(vec2(i%3,i/3)-1.)/res);float e=o.id<.5?1e9:distance(o.P-o.D,P);if(e<e1){e1=e;s1=o;D=o.D;}}}   // it may be missing from this pixel only
+   // A small or fast shape may have left its old place within one frame, so that something else is seen there now. Look around
+   // for it. Whatever is found counts only if it was where this stroke was, so a wrong guess does no harm.
+   if(byColour<=0.&&e1>=tol)for(int i=0;i<24&&e1>=tol;i++){float t=(float(i)+.5*float(i>>3))*.7854;S o=surf(q+vec2(cos(t),sin(t))*reach*(i<8?1.:i<16?2.5:6.)/res);
+    if(o.id<.5||dot(o.D,o.D)==0.)continue;o=surf(proj(P+o.D).xy);float e=o.id<.5?1e9:distance(o.P-o.D,P);
+    if(e>=tol&&e<1e8){o=surf(proj(P+o.D).xy);e=o.id<.5?1e9:distance(o.P-o.D,P);}if(e<e1){e1=e;s1=o;D=o.D;}}
    // Moved in a way that three.js does not tell, as by a scene's own shader, or its parts change places: stay on what is here now.
    // Not for a finished picture: that is a flat sheet, where the place is always right, so lost strokes would stick to the screen.
    if(byColour<=0.&&e1>=tol&&s.id>.5&&dot(s.D,s.D)>0.&&distance(s.P,P)<tol){D=vec3(0.);s1=s;s1.bends=true;e1=distance(s.P,P);}
@@ -505,10 +513,10 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-
   else if(life<0.)life=min(0.,life+dt*3.);
   else{life=ok?min(1.,life+dt*(since<2.5?3.:9.)):life-dt*(b.w<1.?7.:60.);if(life<=0.)life=0.;   // ink that has lost its edge would show as a speck
    vec2 qc=clamp(q,0.,1.);
-   if(ok){vec3 t=pick(mark?onto(qc):qc,L,mark);b.w=fract(b.w)+step(.35,inked);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
+   if(ok&&!behind){vec3 t=pick(mark?onto(qc):qc,L,mark);b.w=fract(b.w)+step(.35,inked);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
   vec3 T=c.xyz-now.N*dot(c.xyz,now.N);T=normalize(T+1e-6);T=T*cos(now.spin)+cross(now.N,T)*sin(now.spin);   // turn with the surface
-  if(!mark){vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;T=mix(T,F,1.-exp(-dt));}c.xyz=normalize(T+1e-6);   // and settle slowly into the flow
-  float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);if(mark)full*=2.;
+  if(!mark){vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;T=mix(T,F,1.-exp(-dt));}c.xyz=normalize(T+1e-6);}   // and settle slowly into the flow
+  if(ok){float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);if(mark)full*=2.;
   if(n>full*1.6+min(full,1.)&&rnd.x<(n-full*1.6)/n*dt*(mark?30.:3.))life=mark?0.:-1.;   // at once, or sparks would leave trails
   if(rnd.y<repaint*dt||(spare&&rnd.w<dt*6.))life=-1.;}}
   a=vec4(P,life);
@@ -553,6 +561,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-
       thinPx: 5,
       linePx: 1,
       byColour: 0,
+      reach: 1,
       ink: new THREE.Color(),
       right: new V3(),
       up: new V3(),
@@ -734,6 +743,8 @@ function makeStrokes() {
       `in vec3 position;uniform sampler2D s0;
 void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFetch(s0,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);gl_PointSize=1.;
  if(a.w<=0.||q.z<=0.||any(lessThan(q.xy,vec2(0.)))||any(greaterThanEqual(q.xy,vec2(1.)))){gl_Position=vec4(9.,9.,9.,1.);return;}
+ // Paint that something has just passed in front of does not fill the place for what is there now.
+ S s=surf(q.xy);if(s.id>.5&&q.z>proj(s.P).z+2.*length(s.D)+pxW*q.z*6./max(.2,dot(s.N,normalize(cam-s.P)))){gl_Position=vec4(9.,9.,9.,1.);return;}
  gl_Position=vec4((vec2(cellTexel(q.xy,L))+.5)/vec2(2048.,512.)*2.-1.,0.,1.);}`,
     `precision highp float;out vec4 o;void main(){o=vec4(1.);}`,
     {
@@ -1582,6 +1593,7 @@ export class Painter {
       thinPx: 5.5 * size * unit,
       linePx: 8 * s * unit,
       byColour,
+      reach: 12 * unit,
       ink: hex(p.ink),
       right,
       up,

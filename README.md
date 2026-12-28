@@ -82,7 +82,7 @@ Things to know:
 
 ## Known limits
 
-- When a custom vertex shader bends a surface, strokes stay on it but do not follow it sideways, as on flowing water. Fast bends replace them.
+- Strokes follow what a custom vertex shader moves, if it moves with its uniforms, such as a clock, or with textures the page renders, as flocks do. If it reads a texture that is overwritten in place, or attributes other than `position`, strokes stay on the surface but do not follow it sideways.
 - Lines, wireframes and points smaller than 3 pixels have no surface of their own, so their paint belongs to what is behind them.
 - `paint` follows the surfaces of one camera. Views side by side have several, so they are painted from the finished picture alone: stills look much the same, but paint can slip on plain areas as things move.
 - Paint on a see-through thing sits on what is behind it, so it moves with that.

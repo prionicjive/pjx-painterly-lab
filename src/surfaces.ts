@@ -33,7 +33,12 @@ interface MaterialState {
   programs?: Map<string, Program>;
 }
 /** `mat` is null if the shaders could not be used. `from`: the uniforms they share. */
-type Borrowed = Map<Program, { mat: THREE.RawShaderMaterial | null; from: object }>;
+type Borrowed = Map<Program, { mat: THREE.RawShaderMaterial | null; from: object; pairs: Pair[] }>;
+/** One of a material's own values, and a copy of it from the last frame. */
+interface Pair {
+  now: THREE.IUniform;
+  was: THREE.IUniform;
+}
 type Batched = THREE.BatchedMesh & { _matricesTexture: THREE.DataTexture };
 type Drawn = THREE.Mesh | THREE.Points | THREE.Sprite;
 
@@ -238,11 +243,112 @@ function unlit(glsl: string, color: string): string {
 }
 const MAIN = /\bvoid\s+main\s*\(\s*(?:void)?\s*\)/;
 
+// What three.js itself gives a shader for each object, and where it was in the last frame.
+const PER_OBJECT = ['modelMatrix', 'modelViewMatrix'];
+const TWICE = `bool paint_then=false;uniform bool paint_twice,paint_placed;uniform highp sampler2D paint_places;
+highp mat4 paint_place(highp mat4 now){if(!paint_then||!paint_placed)return now;int s=textureSize(paint_places,0).x,j=gl_InstanceID*4,x=j%s,y=j/s;
+ return mat4(texelFetch(paint_places,ivec2(x,y),0),texelFetch(paint_places,ivec2(x+1,y),0),texelFetch(paint_places,ivec2(x+2,y),0),texelFetch(paint_places,ivec2(x+3,y),0));}
+`,
+  SHAPE = `uniform highp sampler2D paint_shape;uniform bool paint_shaped;
+highp vec3 paint_corner(){int s=textureSize(paint_shape,0).x,x=gl_VertexID*3%s,y=gl_VertexID*3/s;
+ return vec3(texelFetch(paint_shape,ivec2(x,y),0).r,texelFetch(paint_shape,ivec2(x+1,y),0).r,texelFetch(paint_shape,ivec2(x+2,y),0).r);}
+`;
+
+/**
+ * Lets a vertex shader run as it did in the last frame. While `paint_then` is true, each of the values in `known` gives way to
+ * its copy from then, `paint_was_...`. So whatever moves with a clock or with positions kept in a texture tells how far it moved.
+ * `names`: the values that have a copy.
+ */
+function rewind(vertex: string, known: (name: string) => boolean, raw: boolean): { vertex: string; names: string[] } {
+  const names: string[] = [],
+    samplers: string[] = [],
+    declared: string[] = [];
+  vertex = vertex.replace(/\/\/.*|\/\*[^]*?\*\//g, '');
+  // Set declarations aside, so that only uses change.
+  vertex = vertex.replace(
+    /^[ \t]*(?:layout\s*\([^)]*\)\s*)?(uniform|attribute|in|varying|out|flat)\b[^;(){}]*;|^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif|undef|extension)\b.*$/gm,
+    (text, kind?: string) => {
+      const m = kind === 'uniform' && /uniform\s+((?:(?:highp|mediump|lowp)\s+)?(\w+))\s+([^;]*);/.exec(text);
+      if (m)
+        for (const part of m[3].split(',')) {
+          const name = /\w+/.exec(part)?.[0] ?? '';
+          if (!known(name) || (m[2].includes('sampler') && part.includes('['))) continue;
+          text += `uniform ${m[1]} paint_was_${part.trim()};`;
+          (m[2].includes('sampler') ? samplers : names).push(name);
+        }
+      return `\u0001${declared.push(text) - 1}\u0001`;
+    },
+  );
+  const past = [...new Set([...names, ...samplers])],
+    end = (at: number) => {
+      const [open, close] = vertex[at] === '(' ? '()' : '[]';
+      let deep = 0;
+      for (let i = at; i < vertex.length; i++) {
+        if (vertex[i] === open) deep++;
+        if (vertex[i] === close && !--deep) return i + 1;
+      }
+      return at;
+    },
+    uses = (name: string) => [...vertex.matchAll(new RegExp(`(?<![\\w.])${name}\\b`, 'g'))].map((m) => m.index).reverse(),
+    choose = (from: number, to: number, then: string) =>
+      (vertex = `${vertex.slice(0, from)}(paint_then?${then}:${vertex.slice(from, to)})${vertex.slice(to)}`);
+  // GLSL cannot choose between two pictures, only between what is read from them.
+  for (const name of new Set(samplers))
+    for (const at of uses(name)) {
+      let from = at - 1;
+      for (let deep = 0; from >= 0 && (deep || vertex[from] !== '('); from--) deep += vertex[from] === ')' ? 1 : vertex[from] === '(' ? -1 : 0;
+      const to = end(from);
+      while (from > 0 && /[\w\s]/.test(vertex[from - 1])) from--;
+      from += /^\s*(?:return\b\s*)?/.exec(vertex.slice(from))![0].length;
+      choose(from, to, `${vertex.slice(from, at)}paint_was_${vertex.slice(at, to)}`);
+    }
+  for (const name of new Set(names))
+    for (const at of uses(name)) {
+      let to = at + name.length;
+      const more = /^\s*\[/.exec(vertex.slice(to));
+      if (more) to = end(to + more[0].length - 1);
+      choose(at, to, `paint_was_${vertex.slice(at, to)}`);
+    }
+  for (const at of uses('instanceMatrix')) vertex = `${vertex.slice(0, at)}paint_place(instanceMatrix)${vertex.slice(at + 14)}`;
+  if (!raw)
+    for (const at of uses('position'))
+      vertex = `${vertex.slice(0, at)}(paint_then&&paint_shaped?paint_corner():position)${vertex.slice(at + 8)}`;
+  vertex = vertex.replace(/\u0001(\d+)\u0001/g, (_, i: string) => declared[+i]);
+  const last = [...vertex.matchAll(/^[ \t]*#extension.*$/gm)].pop(),
+    at = last ? last.index + last[0].length : 0;
+  return { vertex: `${vertex.slice(0, at)}\n${TWICE}${raw ? '' : SHAPE}${vertex.slice(at)}`, names: past };
+}
+
+/** Are these two values of a shader the same? */
+const same = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || ArrayBuffer.isView(a)) {
+    const [x, y] = [a, b] as ArrayLike<unknown>[];
+    return x.length === y.length && Array.prototype.every.call(x, (v, i) => same(v, y[i]));
+  }
+  return 'equals' in a && (a as { equals(o: unknown): boolean }).equals(b);
+};
+/** A copy that stays as it is. Pictures are not copied: only those drawn by the page change places from frame to frame. */
+const copyOf = (a: unknown): unknown =>
+  Array.isArray(a)
+    ? a.map(copyOf)
+    : ArrayBuffer.isView(a)
+      ? (a as Float32Array).slice()
+      : a && typeof a === 'object' && !(a instanceof THREE.Texture) && 'clone' in a
+        ? (a as { clone(): unknown }).clone()
+        : a;
+
 /**
  * A material's own shaders, with their output replaced by what the surface pass wants. All but the lighting runs, so whatever they do
  * to the vertices or leave out of the picture also holds here.
  */
-function borrow(vertex: string, fragment: string, raw: boolean): { vertex: string; fragment: string } | null {
+function borrow(
+  vertex: string,
+  fragment: string,
+  raw: boolean,
+  known: ((name: string) => boolean) | null,
+): { vertex: string; fragment: string; names: string[] } | null {
   if (!MAIN.test(vertex) || !MAIN.test(fragment)) return null;
   const clean = (s: string) =>
     s
@@ -266,24 +372,32 @@ function borrow(vertex: string, fragment: string, raw: boolean): { vertex: strin
   const rename = (s: string) => s.replace(MAIN, 'void paint_theirs()'),
     viewed = !raw && /\bvNormal\b/.test(vertex) && /\bnormalMatrix\b/.test(vertex) && !/#define FLAT_SHADED/.test(vertex),
     standard = viewed && /\btransformedNormal\b/.test(vertex) && /\bnormal\s*=\s*normalize\(\s*vNormal\s*\)/.test(lit);
+  const again = known ? rewind(clean(vertex), known, raw) : { vertex: clean(vertex), names: [] };
   return {
-    vertex: `${rename(clean(vertex))}
+    names: again.names,
+    vertex: `${rename(again.vertex)}
 uniform highp vec3 paint_eye;uniform highp mat4 paint_back,paint_since;
 out highp vec3 paint_W,paint_D;
 #ifdef PAINT_POINTS
 flat out highp vec2 paint_zw;
 #endif
-${raw ? '' : 'uniform highp sampler2D paint_shape;uniform bool paint_shaped;out highp vec3 paint_N;'}
-void main(){paint_theirs();
+${raw ? '' : (known ? '' : SHAPE) + 'out highp vec3 paint_N;'}
+void main(){
+${known ? ' highp vec4 was=vec4(0.);if(paint_twice){paint_then=true;paint_theirs();was=gl_Position;paint_then=false;}' : ''}
+ paint_theirs();
  // Back from the screen to the world.
- paint_W=paint_eye+(paint_back*gl_Position).xyz;paint_D=(paint_since*vec4(paint_W,1.)).xyz;
-${raw ? '' : ` highp mat3 turned=mat3(modelMatrix);
+ paint_W=paint_eye+(paint_back*gl_Position).xyz;
+${known ? ' paint_D=paint_twice?(paint_back*(gl_Position-was)).xyz:vec3(0.);' : ' paint_D=(paint_since*vec4(paint_W,1.)).xyz;'}
+${
+  raw
+    ? ''
+    : ` highp mat3 turned=mat3(modelMatrix);
 #ifdef USE_INSTANCING
  turned*=mat3(instanceMatrix);
 #endif
  paint_N=transpose(inverse(turned))*normal;
- if(paint_shaped){int s=textureSize(paint_shape,0).x,x=gl_VertexID*3%s,y=gl_VertexID*3/s;
- paint_D+=mat3(modelMatrix)*(position-vec3(texelFetch(paint_shape,ivec2(x,y),0).r,texelFetch(paint_shape,ivec2(x+1,y),0).r,texelFetch(paint_shape,ivec2(x+2,y),0).r));}`}
+${known ? '' : ' if(paint_shaped)paint_D+=mat3(modelMatrix)*(position-paint_corner());'}`
+}
 #ifdef PAINT_POINTS
  paint_zw=gl_Position.zw;if(gl_PointSize<PAINT_POINTS)gl_Position=vec4(9.,9.,9.,1.);
 #endif
@@ -349,6 +463,10 @@ export class Surfaces {
   /** Which kind of mesh a program is for: whether it draws instances, batches and skins, as three digits. */
   private readonly kinds = new WeakMap<Program, string>();
   private readonly borrowed = new Set<THREE.RawShaderMaterial>();
+  /** Programs that did not compile when made to run twice. */
+  private readonly once = new WeakSet<Program>();
+  /** Whether a borrowed shader's values differ from the last frame's. */
+  private readonly changed = new WeakMap<THREE.Material, boolean>();
   private readonly shared = {
     paint_eye: { value: new THREE.Vector3() },
     paint_ahead: { value: new THREE.Vector3() },
@@ -468,8 +586,13 @@ export class Surfaces {
     this.borrowed.delete(m);
   }
 
+  /** Is the picture still on the GPU? The page may have thrown away the one of the last frame. */
+  private there(t: unknown): boolean {
+    return t instanceof THREE.Texture && !!(this.r.properties.get(t) as { __webglTexture?: unknown }).__webglTexture;
+  }
+
   /** The material's own shaders with our output, if they place vertices or cut outlines in a way of their own. */
-  private ownShaders(o: Drawn, m: THREE.Material, after: (() => void)[]): THREE.RawShaderMaterial | null {
+  private ownShaders(o: Drawn, m: THREE.Material, after: (() => void)[], done: Set<object>): THREE.RawShaderMaterial | null {
     const card = !(o instanceof THREE.Mesh),
       custom = m instanceof THREE.ShaderMaterial,
       displaced = !!(m as THREE.MeshStandardMaterial).displacementMap,
@@ -504,16 +627,33 @@ export class Surfaces {
       });
     }
     const found = made.get(program);
-    if (found?.from === uniforms) return found.mat;
+    if (found?.from === uniforms) {
+      const { mat, pairs } = found;
+      if (mat && !done.has(mat)) {
+        done.add(mat);
+        this.compare(mat, pairs, after);
+      }
+      return mat;
+    }
     this.giveBack(found?.mat ?? null);
     // A material that is changed often leaves programs behind.
     if (made.size > 8) for (const [p, { mat }] of made) (this.giveBack(mat), made.delete(p));
-    const vertex = gl.getShaderSource(program.vertexShader),
+    const known = this.once.has(program)
+        ? null
+        : (name: string) => PER_OBJECT.includes(name) || (name in uniforms && !(name in THREE.UniformsLib.lights)),
+      vertex = gl.getShaderSource(program.vertexShader),
       fragment = gl.getShaderSource(program.fragmentShader),
       glsl =
-        vertex && fragment && (card || custom || displaced || !usualPlacing(vertex)) ? borrow(vertex, fragment, raw) : null;
+        vertex && fragment && (card || custom || displaced || !usualPlacing(vertex)) ? borrow(vertex, fragment, raw, known) : null;
+    const pairs: Pair[] = [];
     let mat: THREE.RawShaderMaterial | null = null;
     if (glsl) {
+      const past: Record<string, THREE.IUniform> = {};
+      for (const name of glsl.names) {
+        const now = PER_OBJECT.includes(name) ? null : uniforms[name],
+          was = (past[`paint_was_${name}`] = { value: now ? copyOf(now.value) : new THREE.Matrix4() });
+        if (now) pairs.push({ now, was });
+      }
       mat = new THREE.RawShaderMaterial({
         glslVersion: THREE.GLSL3,
         vertexShader: glsl.vertex,
@@ -523,7 +663,11 @@ export class Surfaces {
         // Theirs stay live, because these are the same objects.
         uniforms: {
           ...uniforms,
+          ...past,
           ...this.shared,
+          paint_twice: { value: false },
+          paint_placed: { value: false },
+          paint_places: { value: null },
           center: { value: new THREE.Vector2(0.5, 0.5) },
           paint_since: { value: new THREE.Matrix4() },
           paint_shape: { value: null },
@@ -544,11 +688,32 @@ export class Surfaces {
       after.push(() => {
         if ((this.r.properties.get(tried) as MaterialState).currentProgram?.diagnostics?.runnable !== false) return;
         this.giveBack(tried);
-        entry.set(program, { mat: null, from: uniforms });
+        // Perhaps it does if it runs only once. Then only the object's own movement is known.
+        if (known) {
+          this.once.add(program);
+          entry.delete(program);
+        } else entry.set(program, { mat: null, from: uniforms, pairs: [] });
       });
+      done.add(mat);
+      this.compare(mat, pairs, after);
     }
-    made.set(program, { mat, from: uniforms });
+    made.set(program, { mat, from: uniforms, pairs });
     return mat;
+  }
+  /** Did any of its values change since the last frame? Then its shader has to run twice. */
+  private compare(mat: THREE.RawShaderMaterial, pairs: Pair[], after: (() => void)[]): void {
+    let changed = false;
+    for (const { now, was } of pairs) {
+      const picture = now.value instanceof THREE.Texture;
+      // Pictures that the page draws, such as the places of a flock, take turns. The last one still holds the last frame.
+      if (picture && !(now.value.isRenderTargetTexture && this.there(was.value))) was.value = now.value;
+      if (same(now.value, was.value)) continue;
+      changed = true;
+    }
+    this.changed.set(mat, changed);
+    after.push(() => {
+      for (const { now, was } of pairs) if (!same(now.value, was.value)) was.value = copyOf(now.value);
+    });
   }
 
   /** Position, normal and motion of every visible surface, into the three textures of `target`. `first` is false for a scene that
@@ -564,7 +729,7 @@ export class Surfaces {
       u = mats.plain.uniforms,
       after: (() => void)[] = [],
       undo: (() => void)[] = [],
-      skins = new Set<object>(),
+      done = new Set<object>(),
       looks = new Map<THREE.Material, Look>(),
       clears: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [],
       over = scene.overrideMaterial,
@@ -648,7 +813,7 @@ export class Surfaces {
           anyClear = true;
         }
         if (look.most < look.cut) return none;
-        const own = this.ownShaders(o, mat, after);
+        const own = this.ownShaders(o, mat, after, done);
         if (own) {
           own.side = mat.side;
           own.transparent = mat.transparent;
@@ -663,7 +828,7 @@ export class Surfaces {
         drawn = !!stand.find((m) => m !== none) && o.visible,
         shape = drawn ? this.shape(geometry, after) : null,
         places = drawn && mesh ? this.places(o, after) : null,
-        bones = o instanceof THREE.SkinnedMesh ? this.bones(o.skeleton, after, skins) : null,
+        bones = o instanceof THREE.SkinnedMesh ? this.bones(o.skeleton, after, done) : null,
         morph = mesh ? o.morphTargetInfluences : undefined,
         // Shape keys start from what is left after all of them, unless they are given as differences.
         base = morph ? (geometry.morphTargetsRelative ? 1 : 1 - morph.reduce((a, b) => a + b, 0)) : 1,
@@ -698,6 +863,12 @@ export class Surfaces {
             moved = !prev.m.equals(o.matrixWorld) && o.matrixWorld.determinant() !== 0;
           if (moved) since.copy(o.matrixWorld).invert().premultiply(prev.m);
           for (let i = 0; i < 16; i++) since.elements[i] = (i % 5 ? 0 : 1) - since.elements[i];
+          if (v.paint_was_modelMatrix) (v.paint_was_modelMatrix.value as THREE.Matrix4).copy(prev.m);
+          if (v.paint_was_modelViewMatrix)
+            (v.paint_was_modelViewMatrix.value as THREE.Matrix4).multiplyMatrices(camera.matrixWorldInverse, prev.m);
+          v.paint_twice.value = moved || !!shape || !!places || !!this.changed.get(using);
+          v.paint_places.value = places;
+          v.paint_placed.value = !!places;
           v.paint_shape.value = shape;
           v.paint_shaped.value = !!shape;
           if (o instanceof THREE.Sprite) v.center.value.copy(o.center);
