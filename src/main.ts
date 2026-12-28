@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Painter, STYLE_NAMES, STYLES, type StyleName, type View } from './painter';
 import { dancers, tabletop, valley, type LabScene } from './scenes';
+import { campfire, garden, glass, studio } from './hard-scenes';
 import { CREDITS, MODEL_NAMES, Models, type ModelName } from './models';
 import { GpuTimer } from './gpu-timer';
 import { FrameReader } from './frame-reader';
@@ -9,7 +10,7 @@ import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
 import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
 
-type SceneName = 'tabletop' | 'valley' | 'dancers';
+type SceneName = 'tabletop' | 'valley' | 'dancers' | 'garden' | 'glass' | 'campfire' | 'studio';
 type SliderKey =
   | ('size' | 'length' | 'swirl' | 'relief' | 'vary' | 'variety' | 'loose' | 'coverage' | 'repaint')
   | ('mass' | 'tint' | 'broken' | 'line' | 'lost');
@@ -20,14 +21,22 @@ const say = (t: string) => {
   $('msg').hidden = !t;
   $('msg').textContent = t;
 };
-const SCENES: Record<SceneName, () => LabScene> = { tabletop, valley, dancers };
+const SCENES: Record<SceneName, () => LabScene> = { tabletop, valley, dancers, garden, glass, campfire, studio };
 const VIEWS: Record<View, string> = {
   strokes: 'Brushstrokes',
   post: 'Post only',
   compare: 'Compare',
   scene: 'Original',
 };
-const NAMES: Record<SceneName, string> = { tabletop: 'Tabletop', valley: 'Valley', dancers: 'Ballroom' };
+const NAMES: Record<SceneName, string> = {
+  tabletop: 'Tabletop',
+  valley: 'Valley',
+  dancers: 'Ballroom',
+  garden: 'Garden',
+  glass: 'Glass',
+  campfire: 'Campfire',
+  studio: 'Studio',
+};
 const SLIDERS: [SliderKey, string, number, number][] = [
   ['size', 'Brush size', 0.6, 2.5],
   ['length', 'Stroke length', 0.4, 2.6],
@@ -440,6 +449,10 @@ function start(): void {
           one('dancers', 'Blocks'),
           one('dancers', 'Contour'),
           one('dancers', 'Lamplit'),
+          one('garden', 'Dabs'),
+          one('glass', 'Dabs'),
+          one('campfire', 'Dabs'),
+          one('studio', 'Dabs'),
           one('dancers', 'Dabs', 'brush size 0.6', () => (painter.p.size = 0.6)),
           // How much skipping buried paint saves.
           one('dancers', 'Swirl', 'buried paint drawn too', () => (painter.skipHidden = 0)),

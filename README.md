@@ -16,6 +16,7 @@ npm run check    # what to run before pushing
 - `src/outside.ts`: shared windows, videos and pictures from outside three.js, for both pages.
 - `src/frames.ts`, `frames.html`: the page that paints a game window, a video or a picture.
 - `src/scenes.ts`: ordinary test scenes with no paint-specific code.
+- `src/hard-scenes.ts`: scenes that are hard to paint: fine detail, glass, smoke and strong light.
 - `src/models.ts`: ready-made models, and any `.glb` you open. The files are in `public/models`, with their [credits and licences](public/models/CREDITS.md).
 - `src/gpu-timer.ts`, `src/speed-test.ts`: GPU time for each part of a frame.
 - `tools/capture.mjs`: pictures and measurements for before-and-after comparisons.
@@ -38,6 +39,6 @@ painter.render(scene, camera, deltaSeconds, 'strokes');
 ## Known limits
 
 - Motion from morph targets and custom vertex shaders is not tracked, so strokes there are replaced instead of carried.
-- Transparent surfaces are treated as solid.
+- Paint on a see-through thing sits on what is behind it, so it moves with that.
 - Draco-compressed GLBs do not open.
 - It needs `WebGLRenderer`, not `WebGPURenderer`.

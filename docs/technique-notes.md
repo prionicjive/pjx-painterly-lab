@@ -19,7 +19,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 ## Known weak spots
 
 - Fast-moving limbs get ragged. The rim of bare canvas behind them is about a third of what it was.
-- Lines thinner than the finest brush break into dashes, and things seen through glass break up.
+- Lines about a pixel wide are still patchy when they move, and colorless glass is faint. See "Harder scenes".
 - Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
 ## Stroke measurements
@@ -266,6 +266,43 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 - Lines are left off hairline cracks, such as the gaps between floor tiles, and where a shape is only a few strokes thick. The tiny daisies in Tabletop still fill mostly with ink.
 - Layers, stroke counts, slide, follows and slip did not change. Dabs and Blocks are identical, pixel for pixel.
 - Frame time on the M5 laptop, Ballroom at 1718 x 1222, one run each: Contour went from 11.9 ms (84 fps) to 12.9 (78), about 8%, because it works out its fine strokes twice and searches more. The other styles in Ballroom stayed within about 1%. Not timed on the RTX 4080.
+
+## Harder scenes
+
+28 December 2026. Four new scenes, in all eight styles: Garden (grass, cut-out leaves, a wire fence, a bicycle), Glass, Campfire (smoke, flames, sparks, stars) and Studio (hard sun and light beams in a patterned room). What broke, and what changed:
+
+- **See-through things hid what was behind them**, because every mesh counted as solid. A fish in a bowl vanished, and smoke cards wiped out the tripod they drifted past. Paint now goes on the first surface that is at least half solid. Flames and light beams, which only add, never carry paint. This also cleared up the flower stems in Flowers.
+- **Glass then lost its shape**, as strokes ran across its rim. The surface pass now leaves a trace of its form, and strokes stop there. Contour's lines on glass are clean. In the other styles clear, colorless glass is still faint, because the picture itself barely shows it.
+- **Lines and dots broke up.** They now ask for the finest brush, get strokes placed exactly on them, and are not covered by their neighbors.
+- **Contour drew through smoke and around light beams.** Edges that the picture hardly shows now get no line. Where smoke is thin, a few lines still show.
+
+Share of thin lines and dots that the painting shows, Dabs, 640 x 360. A pixel counts as thin when the picture differs from it on both sides, and as shown when the paint is at least 30% of the way from its surroundings to its color. Grass counts as thin too, which hides part of the gain in Garden.
+
+| | Before | After |
+|---|---|---|
+| Garden | 80% | 86% |
+| Campfire | 86% | 90% |
+| Studio | 75% | 90% |
+
+Same tool and settings as above, 480 x 270, Dabs unless noted.
+
+| Scene | Bare canvas, before / after | Strokes, before / after | Layers, before / after | Follows, before / after |
+|---|---|---|---|---|
+| Garden | 1.1 / 1.1% | 95,000 / 95,000 | 13.2 / 13.3 | 0.43 / 0.45 |
+| Glass | 0.1 / 0.1% | 84,000 / 91,000 | 16.7 / 16.5 | 0.56 / 0.53 |
+| Glass, Blocks | 0.2 / 0.3% | 20,000 / 23,000 | 11.0 / 10.8 | 0.55 / 0.54 |
+| Campfire | 0.2 / 0.1% | 96,000 / 98,000 | 17.2 / 17.2 | 0.52 / 0.52 |
+| Studio | 0.1 / 0.0% | 103,000 / 105,000 | 18.7 / 18.8 | 0.55 / 0.54 |
+| Flowers | 0.2 / 0.1% | 85,000 / 87,000 | 16.3 / 16.0 | 0.56 / 0.56 |
+| Tabletop | 0.4 / 0.4% | 92,000 / 95,000 | 17.4 / 17.4 | 0.55 / 0.55 |
+| Valley | 0.2 / 0.2% | 105,000 / 105,000 | 18.3 / 18.3 | 0.53 / 0.54 |
+| Ballroom | 0.4 / 0.4% | 99,000 / 100,000 | 17.3 / 17.3 | 0.49 / 0.50 |
+
+- Still weak: spokes on a turning wheel stay patchy, and long grass in Contour turns mostly to ink. Blocks and Lamplit lose dark patterns, such as shaded bricks, by design: they simplify darks.
+- Slide stays at 0.00-0.02 everywhere, and slip in Valley and Ballroom is unchanged. In Ballroom, Contour lays the same amount of ink.
+- From a finished picture alone, Garden's fence also comes out fuller. This was only looked at, not measured.
+- Things drawn as sprites or points still have no surface of their own.
+- Not timed on a real GPU. The extra work is a search for thin things (up to 12 more picture reads for each pixel of the half-size flow pass), more reads for each empty finest slot, and one more read for each pixel of the finest strokes. Scenes with glass also draw those meshes again.
 
 ## Ideas, not yet tried
 

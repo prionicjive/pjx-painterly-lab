@@ -8,7 +8,7 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 |---|---|---|---|
 | 1 | Scene | full, half-float, 4x MSAA | The ordinary lit picture |
 | 2 | `mResolve` | full, 8-bit, mipmapped | Tone-mapped colour (`ldr`). `view: 'scene'` stops here |
-| 3 | `gmat` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal, world motion + spin. Draws the scene's geometry a second time |
+| 3 | `gmat` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal + form of see-through things, world motion + spin. Draws the scene's geometry a second time. See "See-through things" |
 | 4 | `mTensor`, `mBlur` x 2 | half | Edges found in colour, normals and depth, smoothed |
 | 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), which brush belongs here (`w`, 0 to 3) |
 | 6 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
@@ -28,6 +28,21 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 About 17 strokes lie on each pixel in Dabs and 40 in Swirl, but only the last few show. A stroke's place in the pool sets its depth, later ones nearer. `mCore` draws the two broader brushes topmost first and writes depth only where the paint is fully solid. `mStroke` then paints in the usual order, and the depth test throws away everything below that before its shader runs. The picture is the same as without it, to within rounding.
 
 `mCore` and `mStroke` share their shader text and uniforms, and `CORE` marks what differs. Both must place a stroke's edges and decide its alpha in the same way. `painter.skipHidden` sets how many brushes take part (2), and 0 turns it off.
+
+### See-through things
+
+A pixel's paint belongs to the surface that is mostly seen there. `solidity` reads how solid a material is from its opacity, color picture, alpha map, vertex alpha and transmission. In the surface pass:
+
+- Where a surface is at least half solid, it carries strokes, like a leaf on a cut-out card.
+- Where it is less solid, it leaves no position, so the strokes sit on what is behind it.
+- Materials that only add, subtract or multiply (flames, light beams) never carry strokes.
+- Glass and water, which are see-through without a picture, are drawn once more by `gclear`. It adds a trace of their form to the normal's `w`, strongest at the rim. `mTensor` reads it, so strokes follow a bottle, and Contour's lines run along it. `mNear` passes it on as the fraction of the object id, so that strokes stop at the rim. This needs `EXT_float_blend`; without it, only the trace is missing.
+
+The layers and materials of these meshes are changed during the pass and put back after it.
+
+### Thin things
+
+`thin` finds a line or a dot: its color differs from the picture on both sides, where an edge differs on one only. `mFlow` asks for the finest brush there. Because small shapes compete for the same strokes, empty finest slots in `mUpdate` also look for a thin thing that last frame's paint does not show, move onto its brightest or darkest pixel with `onto`, and start a stroke that is marked by its shape number (1). Marked strokes may be twice as crowded, and go at once when the thing has left. All finest strokes also stop where the picture's color differs from the color at their center, so that they do not cover a wire beside them.
 
 ## A stroke
 
@@ -68,7 +83,7 @@ A new stroke also gets a shape (round, flat, dragged or smeared: the four rows o
 A `BrushStyle` sets the brush, and also what a painter would choose rather than copy. Everything works from the picture and distances alone.
 
 - **Colour** (`mass`, `lift`, `tint`, `broken`, `mute`) is worked out per stroke, by `mixed` in the stroke's vertex shader. The pool keeps the colour as seen, so these settings are live.
-- **Outlines** (`line`, `ink`): `outline` in `mUpdate` finds places just inside a drop in distance, and fine strokes there take the ink colour. On a flat surface 1/distance changes evenly, so floors get no lines. It also looks further out and in, to leave out cracks and very thin shapes. These strokes are painted last, by two more ribbons (`lines`) that skip all other strokes, as the ordinary ones skip these. Empty fine slots look for outline that has no ink yet. A bare picture has no distances, so there the darker side of a strong colour edge is used.
+- **Outlines** (`line`, `ink`): `outline` in `mUpdate` finds places just inside a drop in distance, and fine strokes there take the ink colour. On a flat surface 1/distance changes evenly, so floors get no lines. An edge that the picture does not show, as in smoke or haze, gets none either. It also looks further out and in, to leave out cracks and very thin shapes. These strokes are painted last, by two more ribbons (`lines`) that skip all other strokes, as the ordinary ones skip these. Empty fine slots look for outline that has no ink yet. A bare picture has no distances, so there the darker side of a strong colour edge is used.
 - **Lost edges** (`lost`): a stroke may run past an edge when its colour is close to the blurred picture around it.
 - **Paint and canvas**: `body` makes lights thick and darks thin, `bare` sets how much of the toned canvas's own colour shows, and `detail` below 1 leaves out fine strokes.
 
@@ -89,7 +104,8 @@ Styles that use none of the first three, or `body`, compile without that code (`
 - Set `brushDirty = true` after changing `dry` or `square`. The other settings are live.
 - It needs a `PerspectiveCamera` and `EXT_color_buffer_float`.
 - It does its own tone mapping and ignores the renderer's.
-- Lines, points and sprites leave no surface data, so whatever is behind them carries the strokes.
+- Lines, points and sprites leave no surface data, so whatever is behind them carries the strokes. Solid sprites, such as flat trees, are therefore painted onto the background.
+- A see-through material with its own shader counts as an effect if it leaves no depth, and as solid if it does.
 - For a mesh with several materials, only the first one's side and alpha cut-out are used.
 - There is no `dispose()` yet.
 
@@ -112,4 +128,4 @@ There is no sky: everything has id 1. The slow flow in quiet areas is fixed to t
 
 ## The lab page
 
-`src/scenes.ts` has three ordinary scenes: Tabletop (still, small shapes), Valley (depth, instancing) and Ballroom (`dancers`: fast motion, skinning). `src/models.ts` loads the ready-made models in `public/models`, each with its own light and camera, and any `.glb` a visitor opens. `src/main.ts` has the controls, file opening and the `window.lab` test handle.
+`src/scenes.ts` has three ordinary scenes: Tabletop (still, small shapes), Valley (depth, instancing) and Ballroom (`dancers`: fast motion, skinning). `src/hard-scenes.ts` has four hard ones: Garden (thin things), Glass, Campfire (smoke, flames, sparks) and Studio (strong light, patterned surfaces). `src/models.ts` loads the ready-made models in `public/models`, each with its own light and camera, and any `.glb` a visitor opens. `src/main.ts` has the controls, file opening and the `window.lab` test handle.

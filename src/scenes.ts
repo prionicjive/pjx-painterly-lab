@@ -14,9 +14,17 @@ export interface LabScene {
 }
 type Pair = [number, number];
 
-const M = (color: number, roughness = 0.8, o: THREE.MeshStandardMaterialParameters = {}) =>
+export const M = (color: number, roughness = 0.8, o: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness, ...o });
-const add = (p: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, cast = true) => {
+export const add = (
+  p: THREE.Object3D,
+  g: THREE.BufferGeometry,
+  m: THREE.Material,
+  x = 0,
+  y = 0,
+  z = 0,
+  cast = true,
+) => {
   const o = new THREE.Mesh(g, m);
   o.position.set(x, y, z);
   o.castShadow = cast;
@@ -24,13 +32,13 @@ const add = (p: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x = 
   p.add(o);
   return o;
 };
-const lathe = (pts: Pair[], n = 48) =>
+export const lathe = (pts: Pair[], n = 48) =>
   new THREE.LatheGeometry(
     pts.map((p) => new THREE.Vector2(...p)),
     n,
   );
-const rng = (s: number) => () => (s = (s * 16807) % 2147483647) / 2147483647;
-function sun(s: THREE.Scene, color: number, k: number, pos: [number, number, number], size: number, far = 60) {
+export const rng = (s: number) => () => (s = (s * 16807) % 2147483647) / 2147483647;
+export function sun(s: THREE.Scene, color: number, k: number, pos: [number, number, number], size: number, far = 60) {
   const l = new THREE.DirectionalLight(color, k);
   l.position.set(...pos);
   l.castShadow = true;

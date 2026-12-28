@@ -129,10 +129,11 @@ const SURF = `
 uniform sampler2D gPos,gNor,gDis; uniform mat4 VP,IVP; uniform vec3 cam; uniform float skyR,pxW; uniform vec2 res;
 vec3 proj(vec3 P){vec4 c=VP*vec4(P,1.);return vec3(c.xy/max(c.w,1e-5)*.5+.5,c.w);}
 vec3 skyP(vec2 uv){vec4 a=IVP*vec4(uv*2.-1.,1.,1.);return cam+normalize(a.xyz/a.w-cam)*skyR;}
-struct S{vec3 P;vec3 N;vec3 D;float id;float spin;};   // spin: how far it turned about N since the last frame, radians
-S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec4 a=texelFetch(gPos,p,0);S s;s.id=a.w;
+// spin: how far it turned about N since the last frame, radians. clear: form of see-through things in front, 0 = none.
+struct S{vec3 P;vec3 N;vec3 D;float id;float spin;float clear;};
+S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec4 a=texelFetch(gPos,p,0),n=texelFetch(gNor,p,0);S s;s.id=a.w;s.clear=n.w;
  if(a.w<.5){s.P=skyP(uv);s.N=normalize(cam-s.P);s.D=vec3(0.);s.spin=0.;}
- else{s.P=a.xyz;s.N=texelFetch(gNor,p,0).xyz;vec4 d=texelFetch(gDis,p,0);s.D=d.xyz;s.spin=d.w;}return s;}
+ else{s.P=a.xyz;s.N=n.xyz;vec4 d=texelFetch(gDis,p,0);s.D=d.xyz;s.spin=d.w;}return s;}
 `;
 const CELL = `
 uniform vec4 spacing; uniform float coverage;
@@ -142,6 +143,14 @@ ivec2 cellTexel(vec2 uv,int L){return ivec2(cellOf(uv,L))+ivec2(L==0?0:L==1?256:
 // The pool is a texture split by row into four brush sizes; `rows` holds where each ends.
 const LAYER = `uniform ivec4 rows; int layerOf(int y){return y<rows.x?0:y<rows.y?1:y<rows.z?2:3;}
 const float SIZES[4]=float[4](${SIZES.map((s) => s.toFixed(4)).join()});\n`;
+
+// How surely color `c`, seen here, is a thin line or a dot: the picture differs from it on both sides. At an edge it differs on
+// only one.
+const THIN = `uniform float thinPx;
+float thin(vec2 uv,vec3 c[4],int n){float m=0.;for(int i=0;i<4;i++){float t=float(i)*.7854;vec2 d=vec2(cos(t),sin(t))*thinPx/res;
+  vec3 a=textureLod(ldr,uv+d,1.).rgb,b=textureLod(ldr,uv-d,1.).rgb;for(int k=0;k<n;k++)m=max(m,min(distance(c[k],a),distance(c[k],b)));}
+ return smoothstep(.1,.22,m);}
+`;
 
 export function pass(frag: string, uniforms: Values, n = 1): THREE.RawShaderMaterial {
   return new THREE.RawShaderMaterial({
@@ -357,13 +366,19 @@ function makeMaterials() {
       uId: { value: 1 },
       uSide: { value: 0 },
       uMap: { value: null },
-      uAlpha: { value: 0 },
+      uMapAt: { value: new THREE.Matrix3() },
+      uAlphaMap: { value: null },
+      uAlphaMapAt: { value: new THREE.Matrix3() },
+      uHas: { value: new V3() },
+      uSolid: { value: 1 },
+      uCut: { value: 0 },
+      uClear: { value: false },
     },
     vertexShader: `
 #include <common>
 #include <morphtarget_pars_vertex>
 #include <skinning_pars_vertex>
-out vec3 vW,vD,vN; out vec2 vU; uniform mat4 uPrev,uPrevSkin; uniform highp sampler2D uPrevBones;
+in vec4 color; out vec3 vW,vD,vN; out vec2 vU; out float vA; uniform mat4 uPrev,uPrevSkin; uniform highp sampler2D uPrevBones;
 mat4 pb(float i){int s=textureSize(uPrevBones,0).x,j=int(i)*4,x=j%s,y=j/s;
  return mat4(texelFetch(uPrevBones,ivec2(x,y),0),texelFetch(uPrevBones,ivec2(x+1,y),0),texelFetch(uPrevBones,ivec2(x+2,y),0),texelFetch(uPrevBones,ivec2(x+3,y),0));}
 void main(){
@@ -373,7 +388,7 @@ void main(){
 #include <skinnormal_vertex>
 #include <begin_vertex>
 #include <morphtarget_vertex>
- vec3 rest=transformed; vU=uv;
+ vec3 rest=transformed; vU=uv; vA=color.a;
 #include <skinning_vertex>
  vec4 q=vec4(transformed,1.),o=q; vec3 n=objectNormal;
 #ifdef USE_INSTANCING
@@ -386,13 +401,29 @@ void main(){
 #endif
  vW=w.xyz; vD=w.xyz-was; vN=transpose(inverse(mat3(modelMatrix)))*n; gl_Position=projectionMatrix*viewMatrix*w; }`,
     fragmentShader: `layout(location=0) out vec4 o0; layout(location=1) out vec4 o1; layout(location=2) out vec4 o2;
-in vec3 vW,vD,vN; in vec2 vU; uniform float uId,uAlpha; uniform int uSide; uniform sampler2D uMap;
-void main(){ if((uSide==0&&!gl_FrontFacing)||(uSide==1&&gl_FrontFacing))discard; if(uAlpha>0.&&texture(uMap,vU).a<uAlpha)discard;
+in vec3 vW,vD,vN; in vec2 vU; in float vA; uniform float uId,uSolid,uCut; uniform vec3 uHas; uniform bool uClear; uniform int uSide;
+uniform sampler2D uMap,uAlphaMap; uniform mat3 uMapAt,uAlphaMapAt;
+void main(){ if((uSide==0&&!gl_FrontFacing)||(uSide==1&&gl_FrontFacing))discard;
+ // How solid it is here. Where most of what is seen lies behind it, the paint belongs to what is behind.
+ float solid=uSolid; if(uHas.x>0.)solid*=texture(uMap,(uMapAt*vec3(vU,1.)).xy).a; if(uHas.y>0.)solid*=texture(uAlphaMap,(uAlphaMapAt*vec3(vU,1.)).xy).g;
+ if(uHas.z>0.)solid*=vA; if(solid<uCut!=uClear)discard;
  vec3 n=normalize(vN+1e-9); if(dot(n,cameraPosition-vW)<0.)n=-n;
+ // Only leave a trace of its form, strongest at the rim, as glass looks.
+ if(uClear){o0=o2=vec4(0.);o1=vec4(0.,0.,0.,gl_FrontFacing?1.-.7*dot(n,normalize(cameraPosition-vW)):0.);return;}
  // Half the curl of the motion along the surface is how far it turned about its normal. Both slopes come from this
  // triangle alone, so they hold at edges and for bending skin.
  vec3 ex=dFdx(vW),ey=dFdy(vW),g=cross(ex,ey);float turn=.5*(dot(dFdx(vD),ey)-dot(dFdy(vD),ex))/max(length(g),1e-20)*(dot(g,n)<0.?-1.:1.);
- o0=vec4(vW,uId); o1=vec4(n,1.); o2=vec4(vD,asin(clamp(turn,-1.,1.))); }`,
+ o0=vec4(vW,uId); o1=vec4(n,0.); o2=vec4(vD,asin(clamp(turn,-1.,1.))); }`,
+  });
+  // The same for see-through things, which add to what is behind them.
+  const gclear = gmat.clone();
+  Object.assign(gclear, {
+    uniforms: gmat.uniforms,
+    depthWrite: false,
+    transparent: true,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor,
   });
 
   const mResolve = pass(
@@ -413,8 +444,9 @@ void main(){vec2 e=1.5/res;vec3 gx=vec3(0.),gy=vec3(0.);
  vec2 d=2./res;S a=surf(uv+vec2(d.x,0.)),b=surf(uv-vec2(d.x,0.)),c=surf(uv+vec2(0.,d.y)),f=surf(uv-vec2(0.,d.y));
  vec3 nx=a.N-b.N,ny=c.N-f.N; float zx=log(distance(a.P,cam)/distance(b.P,cam)),zy=log(distance(c.P,cam)/distance(f.P,cam));
  zx=clamp(zx*6.,-1.,1.);zy=clamp(zy*6.,-1.,1.); if(abs(zx)<.12)zx=0.; if(abs(zy)<.12)zy=0.;
- vec3 T=vec3(dot(gx,gx),dot(gy,gy),dot(gx,gy))*.25+vec3(dot(nx,nx),dot(ny,ny),dot(nx,ny))*.3+vec3(zx*zx,zy*zy,zx*zy)*.6;
- o0=vec4(T,length(gx)+length(gy)+.8*(abs(zx)+abs(zy))+.35*(length(nx)+length(ny)));}`,
+ vec2 k=clamp(vec2(a.clear-b.clear,c.clear-f.clear),-1.,1.);
+ vec3 T=vec3(dot(gx,gx),dot(gy,gy),dot(gx,gy))*.25+vec3(dot(nx,nx),dot(ny,ny),dot(nx,ny))*.3+vec3(zx*zx,zy*zy,zx*zy)*.6+vec3(k*k,k.x*k.y);
+ o0=vec4(T,length(gx)+length(gy)+.8*(abs(zx)+abs(zy))+.35*(length(nx)+length(ny))+.6*(abs(k.x)+abs(k.y)));}`,
     { ...surf(), ldr: t },
   );
   const mBlur = pass(
@@ -424,8 +456,8 @@ void main(){vec4 s=vec4(0.);float W=0.;for(int i=-6;i<=6;i++){float w=exp(-float
   );
   const mFlow = pass(
     SURF +
-      `uniform sampler2D ten;uniform float swirl,worldScale,smallPx,detail;
-void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(ten,uv,4.5);
+      `uniform sampler2D ten,ldr;uniform float swirl,worldScale,smallPx,detail;
+${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(ten,uv,4.5);
  vec3 T=a.xyz+b.xyz*.25+c.xyz*.08; vec2 d=-vec2(T.x-T.y,2.*T.z);          // direction ALONG edges, as a doubled angle
  float A=length(d)/(T.x+T.y+1e-6);
  S s=surf(uv);vec3 q=s.id<.5?(s.P-cam)/skyR*5.:s.P/worldScale*5.;          // quiet areas: a slow flow fixed in the world
@@ -438,8 +470,10 @@ void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(t
  vec3 W=textureLod(ten,uv,log2(max(smallPx,1.))).xyz;float edge=mix(a.w,b.w,.35);
  float small=sqrt(max(0.,.5*(W.x+W.y-length(vec2(W.x-W.y,2.*W.z)))));
  float level=smoothstep(.03,.2,edge)+smoothstep(.10,.38,edge)*(1.+smoothstep(.20,.36,small));
+ ivec2 at=ivec2(gl_FragCoord.xy)*2;vec3 four[4];for(int i=0;i<4;i++)four[i]=texelFetch(ldr,min(at+ivec2(i&1,i>>1),ivec2(res)-1),0).rgb;
+ level=max(level,3.*thin(uv,four,4));
  o0=vec4(normalize(d+1e-9),A,level*detail);}`,
-    { ...surf(), ten: t, swirl: 0, worldScale: 1, smallPx: 16, detail: 1 },
+    { ...surf(), ten: t, ldr: t, thinPx: 5, swirl: 0, worldScale: 1, smallPx: 16, detail: 1 },
   );
 
   // One step in the life of every stroke.
@@ -448,22 +482,32 @@ void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(t
       CELL +
       LAYER +
       `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform vec3 right,up,ink;
-// The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
+${THIN}// The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
 vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;float t=.5*atan(d.y,d.x);vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
 float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);return 4.*coverage*k;}
 // How surely this is just inside an outline. Across a flat surface 1/distance changes evenly, so a dip on either side means
 // that something further away begins there. A bare picture has no distances: there, take the darker side of a colour edge.
-float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w);S s=surf(uv);float e=0.,r=linePx*(1.-.45*smoothstep(1.8,2.8,textureLod(flow,uv,0.).w));if(s.id<.5)return 0.;   // finer on small shapes
+float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w);S s=surf(uv);float e=0.,r=linePx*(1.-.45*smoothstep(1.8,2.8,textureLod(flow,uv,0.).w));   // finer on small shapes
+ if(s.id<.5&&s.clear<=0.)return 0.;
  vec3 c=byColour>0.?textureLod(ldr,uv,1.).rgb:vec3(0.);float w=dot(z,vec4(s.P,1.));
  for(int i=0;i<4;i++){float t=float(i)*.7854;vec2 d=vec2(cos(t),sin(t))*r/res;
   if(byColour>0.){for(float k=-1.;k<2.;k+=2.){vec3 o=textureLod(ldr,uv+d*k,1.).rgb;e=max(e,smoothstep(.2,.4,distance(o,c))*step(luma(c),luma(o)));}continue;}
-  S a=surf(uv+d),b=surf(uv-d);float ka=a.id<.5?0.:w/dot(z,vec4(a.P,1.)),kb=b.id<.5?0.:w/dot(z,vec4(b.P,1.));
+  S a=surf(uv+d),b=surf(uv-d);
+  // The rim of something see-through, unless that is only where a nearer thing covers it.
+  for(int k=0;k<2;k++){S o=a;if(k==1)o=b;if(s.id<.5||o.id<.5||dot(z,vec4(o.P,1.))>w*.97)e=max(e,smoothstep(.15,.3,s.clear-o.clear)*(s.id<.5&&o.id>.5?0.:1.));}
+  if(s.id<.5)continue;
+  float ka=a.id<.5?0.:w/dot(z,vec4(a.P,1.)),kb=b.id<.5?0.:w/dot(z,vec4(b.P,1.));
   float near=max(ka,kb),dip=smoothstep(.02,.07,2.-ka-kb)*smoothstep(.9,.97,near);   // not where both sides fall away: a stem would be all line
   // Look further out too, so that a mere crack gets no line, and further in, so that a petal is not all line.
   if(dip>e){vec2 o=ka<kb?d:-d;S f=surf(uv+o*1.5),g=surf(uv-o*4.);float kf=f.id<.5?0.:w/dot(z,vec4(f.P,1.)),kg=g.id<.5?0.:w/dot(z,vec4(g.P,1.));
-   e=max(e,min(dip,smoothstep(.02,.07,2.-kf-near))*smoothstep(.85,.95,kg));}}
+   // An edge that the picture does not show, because it is lost in smoke or haze, gets no line either.
+   float shown=smoothstep(.04,.11,distance(textureLod(ldr,uv+o*1.3,1.).rgb,textureLod(ldr,uv-o*.7,1.).rgb));
+   e=max(e,min(dip,smoothstep(.02,.07,2.-kf-near))*smoothstep(.85,.95,kg)*shown);}}
  return e;}
+// The pixel near uv that stands out most, because a line or a dot is easily missed by a few pixels.
+vec2 onto(vec2 uv){vec3 around=textureLod(ldr,uv,3.).rgb;vec2 to=uv;float most=0.;
+ for(int i=0;i<9;i++){vec2 u=(floor(uv*res)+vec2(i%3,i/3)*2.-1.5)/res;float d=distance(textureLod(ldr,u,0.).rgb,around);if(d>most){most=d;to=u;}}return to;}
 float inked;   // set by pick(): how much of the colour is ink
 vec3 pick(vec2 uv,int L){inked=0.;vec3 c=textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;
  if(line>0.&&L>1){inked=line*outline(uv);c=mix(c,ink*(.7+.6*luma(c)),inked);}return c;}
@@ -491,12 +535,12 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
    if(ok){vec3 t=pick(qc,L);b.w=fract(b.w)+step(.35,inked);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
   vec3 T=c.xyz-now.N*dot(c.xyz,now.N);T=normalize(T+1e-6);T=T*cos(now.spin)+cross(now.N,T)*sin(now.spin);   // turn with the surface
   vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;c.xyz=normalize(mix(T,F,1.-exp(-dt))+1e-6);   // and settle slowly into the flow
-  float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);
-  if(n>full*1.6+min(full,1.)&&rnd.x<(n-full*1.6)/n*dt*3.)life=-1.;
+  float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);bool mark=L==3&&c.w>=.25;if(mark)full*=2.;   // see below
+  if(n>full*1.6+min(full,1.)&&rnd.x<(n-full*1.6)/n*dt*(mark?30.:3.))life=mark?0.:-1.;   // at once, or sparks would leave trails
   if(rnd.y<repaint*dt)life=-1.;}}
   a=vec4(P,life);
  }else{a=vec4(0.);
-  float start=float(L)*.48;
+  float start=float(L)*.48;bool mark=false;
   if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.,begin=.01;
    for(int i=0;i<4;i++){vec2 u=rnd4(ij,frame,i+1).xy;float T=want(u,L),n=texelFetch(cnt,cellTexel(u,L),0).r;
   float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
@@ -504,10 +548,13 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
    // also look for canvas left bare in the last frame.
    // Nor does it see an outline without ink, as where a turning shape brings a new part of its surface to its edge.
    if(since>2.5)for(int i=0;i<12&&need<1.;i++){vec2 u=rnd4(ij,frame,i+10).xy;vec4 p=textureLod(painted,u,0.);
+  // Nor does it see a line or a dot that is not painted yet, among many small shapes.
+  if(L==3&&p.a>.5&&textureLod(flow,u,0.).w>2.){u=onto(u);vec3 k[4];k[0]=textureLod(ldr,u,0.).rgb;
+   if(distance(k[0],textureLod(painted,u,0.).rgb)>.12&&texelFetch(cnt,cellTexel(u,L),0).r<want(u,L)*2.&&thin(u,k,1)>.5){need=1.;best=u;begin=.5;mark=true;continue;}}
   bool bare=p.a<=.5,plain=line>0.&&L>1&&luma(p.rgb)>luma(ink)+.2;if(!bare&&!plain)continue;
   float T=want(u,L);if(T<=.4||texelFetch(cnt,cellTexel(u,L),0).r>=T*1.6)continue;
   if(bare||line*outline(u)>.5){need=1.;best=u;begin=.5;}}   // half laid already, to close the gap at once
-   if(need>.12){S s=surf(best);a=vec4(s.P,begin);b.rgb=pick(best,L);b.w=min(rnd.x,.9999999)+step(.35,inked);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25);}}
+   if(need>.12){S s=surf(best);a=vec4(s.P,begin);b.rgb=pick(best,L);b.w=min(rnd.x,.9999999)+step(.35,inked);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25+(mark?.25:0.));}}
  }
  o0=a;o1=b;o2=c;}`,
     {
@@ -529,6 +576,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       repaint: 0,
       widthPx: 1,
       line: 0,
+      thinPx: 5,
       linePx: 1,
       byColour: 0,
       ink: new THREE.Color(),
@@ -620,11 +668,63 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
   });
   // What a stroke needs to know about the surface under each of its pixels, in a quarter of the space.
   const mNear = pass(
-    `uniform sampler2D gPos;uniform mat4 VP;void main(){vec4 a=texelFetch(gPos,ivec2(gl_FragCoord.xy),0);
- o0=vec4(a.w<.5?0.:(VP*vec4(a.xyz,1.)).w,a.w,0.,1.);}`,
-    { gPos: t, VP: m4() },
+    // The object id is a whole number. Its fraction holds the form of see-through things in front.
+    `uniform sampler2D gPos,gNor;uniform mat4 VP;void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(gPos,p,0);
+ o0=vec4(a.w<.5?0.:(VP*vec4(a.xyz,1.)).w,a.w+.4*min(texelFetch(gNor,p,0).w,1.),0.,1.);}`,
+    { gPos: t, gNor: t, VP: m4() },
   );
-  return { gmat, mNear, mResolve, mTensor, mBlur, mFlow, mUpdate, mMove, mUnder, mBrush, mKuw, mPost, mFinish, mCopy };
+  return {
+    gmat,
+    gclear,
+    mNear,
+    mResolve,
+    mTensor,
+    mBlur,
+    mFlow,
+    mUpdate,
+    mMove,
+    mUnder,
+    mBrush,
+    mKuw,
+    mPost,
+    mFinish,
+    mCopy,
+  };
+}
+
+/** How solid a material is, so that paint sits on what is really seen: on a leaf card, but behind glass, smoke and flames. */
+function solidity(m: THREE.Material) {
+  const {
+      map = null,
+      alphaMap = null,
+      transmission = 0,
+      transmissionMap = null,
+      roughness = 1,
+    } = m as THREE.MeshPhysicalMaterial,
+    // Light that only adds to or multiplies the picture has no surface of its own. Nor has a see-through effect drawn by
+    // its own shader, if it leaves no depth.
+    effect =
+      m.blending === THREE.AdditiveBlending ||
+      m.blending === THREE.SubtractiveBlending ||
+      m.blending === THREE.MultiplyBlending ||
+      (m instanceof THREE.ShaderMaterial && m.transparent && !m.depthWrite),
+    soft = m.transparent || m.alphaHash,
+    uses = soft || m.alphaTest > 0,
+    through = transmissionMap ? 0 : transmission * (1 - roughness),
+    most = effect ? 0 : (uses ? m.opacity : 1) * (1 - through),
+    cut = effect || soft || through ? Math.max(0.5, m.alphaTest) : m.alphaTest;
+  for (const t of [map, alphaMap]) if (t?.matrixAutoUpdate) t.updateMatrix();
+  return {
+    /** How solid it can be at most, 0 to 1. */
+    most,
+    /** Places less solid than this are left out. */
+    cut,
+    map: uses ? map : null,
+    alphaMap: uses ? alphaMap : null,
+    vertexAlpha: uses && m.vertexColors,
+    /** Shows its form, though what is behind it is seen: glass and water, but not smoke, whose edge is in its picture. */
+    clear: !effect && most < cut && most > 0.02 && !map && !alphaMap,
+  };
 }
 
 function makeStrokes() {
@@ -712,7 +812,10 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
   // The last two hold the outlines, which only the finer brushes draw. Their z is 4 more than their brush's.
   const ribbons = [0, 1, 2, 3, 6, 7].map((layer) => {
     const g = new THREE.InstancedBufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos.map((x, i) => (i % 3 < 2 ? x : layer))), 3));
+    g.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(pos.map((x, i) => (i % 3 < 2 ? x : layer))), 3),
+    );
     g.setIndex(idx);
     return g;
   });
@@ -722,12 +825,12 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
       SURF +
       LAYER +
       `in vec3 position;uniform sampler2D s0,s1,s2,flow,gNear;uniform mat3 rays;uniform float widthPx,lengthPx,curl,vary,loose,variety;
-out vec2 vT;flat out vec3 vC;flat out vec4 vR,vPlane;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;
+out vec2 vT;flat out vec3 vC;flat out vec4 vR,vPlane;flat out float vId,vLife,vHalf,vLoose;flat out vec2 vPx;flat out vec4 vOwn;uniform sampler2D ldr;
 #ifdef BY_COLOUR
 flat out vec3 vBase;
 #endif
 #ifdef LOOK
-uniform sampler2D ldr;uniform float mass,lift,tint,broken,mute,lost,body,byColour;uniform vec3 lights,shades;
+uniform float mass,lift,tint,broken,mute,lost,body,byColour;uniform vec3 lights,shades;
 // The colour a painter would mix for what is seen here. r: random, -0.5 to 0.5.
 vec3 mixed(vec3 c,vec4 r){float y=luma(c),Y=max(0.,lift+(1.-lift)*y),v=Y*5.+.25+r.w*.2;
  Y=mix(Y,(floor(v)-.25+smoothstep(.25,.75,fract(v)))/5.,mass);vec3 k=(c-y)*min(1.6,(Y+.02)/(y+.02));
@@ -752,6 +855,7 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
  W*=mk==1.?1.25:mk==2.?.8:mk==3.?1.3:1.;Ln*=mk==1.?.75:mk==2.?1.35:mk==3.?.8:1.;   // about the same area each
  float g=exp2((c.w*2.-1.)*1.57*variety);W*=g;Ln*=g;
  if(top)W*=.65;   // a line, not a dab
+ if(L==3&&mk==1.)W=max(W,1.2);   // laid on a thin line or a dot of the picture
  Ln=max(Ln,W*1.1);
  vec2 p=q.xy*res;float an=(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
  float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
@@ -774,6 +878,8 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
  vR.x*=mix(1.,.3+1.1*light,body);
  b.rgb=mixed(seen,h42(vec2(b.w*631.,c.w*241.))-.5);
 #endif
+ // The finest brush draws lines and dots, so its strokes keep off places of another color.
+ vOwn=vec4(0.);if(L==3&&!top){vOwn.rgb=textureLod(ldr,q.xy,0.).rgb;vOwn.w=max(.12,.5*distance(vOwn.rgb,textureLod(ldr,q.xy,3.).rgb));}
  vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vC=clamp(col,0.,1.);
  // Later strokes are nearer. The visible paint sits half a step in front of its own core, so it is never hidden by it.
@@ -783,9 +889,9 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
 #endif
  gl_Position=vec4(p/res*2.-1.,top?-1.:1.-2.*order/float(rows.w*${N}+2),1.);}`,
     `precision highp float;precision highp int;precision highp sampler2D;
-in vec2 vT;flat in vec3 vC;flat in vec4 vR,vPlane;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush,gNear;uniform vec2 res;uniform float vary;
+in vec2 vT;flat in vec3 vC;flat in vec4 vR,vPlane;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;flat in vec4 vOwn;uniform sampler2D brush,gNear,ldr;uniform vec2 res;uniform float vary;
 #ifdef BY_COLOUR
-uniform sampler2D ldr;uniform float byColour,colourLod;flat in vec3 vBase;
+uniform float byColour,colourLod;flat in vec3 vBase;
 #endif
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
 void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*clamp(vT.y,.01,.99)));float a=smoothstep(.15,.6,b.a);
@@ -795,6 +901,10 @@ void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*c
  vec2 to=vPx-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(vLoose*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
  vec2 s=texelFetch(gNear,ivec2(clamp(at,0.,.99999)*res),0).xy;if((s.y<.5)!=(vId<.5))discard;   // distance and object there
  if(vId>.5){float off=abs(s.x*dot(vPlane.xyz,vec3(at*2.-1.,1.))+vPlane.w),tol=vHalf*(abs(s.y-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
+ a*=1.-smoothstep(.06,.12,abs(fract(s.y)-fract(vId)));if(a<.01)discard;   // stops at the rim of a glass
+#ifndef CORE
+ if(vOwn.w>0.){a*=1.-smoothstep(vOwn.w,vOwn.w*2.,distance(textureLod(ldr,gl_FragCoord.xy/res,0.).rgb,vOwn.rgb));if(a<.01)discard;}
+#endif
 #ifdef BY_COLOUR
  a*=1.-smoothstep(.16,.34,distance(textureLod(ldr,at,colourLod).rgb,vBase))*byColour;if(a<.01)discard;
 #endif
@@ -1053,7 +1163,9 @@ export class Painter {
   /** Make room for the strokes this brush needs. Returns the brush size to use, larger if they would be too many. */
   private fitPool(size: number, unit: number): number {
     const want = (s: number) =>
-        SPACING.map((d, i) => Math.ceil((SHARE[i] * SPARE * this.p.coverage * this.w * this.h) / (d * s * unit) ** 2 / N)),
+        SPACING.map((d, i) =>
+          Math.ceil((SHARE[i] * SPARE * this.p.coverage * this.w * this.h) / (d * s * unit) ** 2 / N),
+        ),
       most = Math.floor(this.maxStrokes / N),
       sum = (a: number[]) => a.reduce((x, y) => x + y);
     let need = want(size);
@@ -1089,8 +1201,10 @@ export class Painter {
   /** Position, normal and motion of every visible surface. */
   private surfaces(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
     const r = this.r,
-      gmat = this.m.gmat,
+      { gmat, gclear } = this.m,
       u = gmat.uniforms,
+      clear: THREE.Mesh[] = [],
+      layers = new Map<THREE.Object3D, number>(),
       touched: [THREE.Mesh, Previous, THREE.Mesh['onBeforeRender'] | null][] = [],
       hidden: THREE.Object3D[] = [];
     scene.traverse((o) => {
@@ -1110,10 +1224,13 @@ export class Painter {
       };
       this.prev.set(o, prev);
       touched.push([o, prev, Object.prototype.hasOwnProperty.call(o, 'onBeforeRender') ? o.onBeforeRender : null]);
-      const mat = (Array.isArray(o.material) ? o.material[0] : o.material) as THREE.Material & {
-        map?: THREE.Texture | null;
-      };
-      const cut = mat.map && mat.alphaTest > 0 ? mat.alphaTest : 0;
+      const mat = Array.isArray(o.material) ? o.material[0] : o.material,
+        look = solidity(mat);
+      if (look.most < look.cut) {
+        layers.set(o, o.layers.mask);
+        o.layers.mask = 0; // nothing solid to draw
+      }
+      if (look.clear) clear.push(o);
       let pb: THREE.DataTexture | undefined;
       if (o instanceof THREE.SkinnedMesh) {
         const sk = o.skeleton,
@@ -1132,9 +1249,14 @@ export class Painter {
         u.uPrevBones.value = pb ?? null;
         u.uId.value = id;
         u.uSide.value = mat.side;
-        u.uMap.value = mat.map || null;
-        u.uAlpha.value = cut;
-        gmat.uniformsNeedUpdate = true;
+        u.uMap.value = look.map;
+        if (look.map) u.uMapAt.value.copy(look.map.matrix);
+        u.uAlphaMap.value = look.alphaMap;
+        if (look.alphaMap) u.uAlphaMapAt.value.copy(look.alphaMap.matrix);
+        u.uHas.value.set(+!!look.map, +!!look.alphaMap, +look.vertexAlpha);
+        u.uSolid.value = look.most;
+        u.uCut.value = look.cut;
+        gmat.uniformsNeedUpdate = gclear.uniformsNeedUpdate = true;
       };
     });
     const bg = scene.background,
@@ -1148,8 +1270,27 @@ export class Painter {
     r.setClearColor(0, 0);
     r.clear();
     r.render(scene, camera);
-    scene.background = bg;
     scene.overrideMaterial = null;
+    for (const [o, mask] of layers) o.layers.mask = mask;
+    // Glass and the like, over the same depths. Not with an override, or three.js would prepare for real glass again.
+    if (clear.length && r.extensions.has('EXT_float_blend')) {
+      const seen = camera.layers.mask,
+        kept = clear.map((o) => [o, o.layers.mask, o.material] as const);
+      for (const o of clear) {
+        o.layers.mask = o.layers.mask & seen ? 1 << 31 : 0;
+        o.material = gclear;
+      }
+      camera.layers.mask = 1 << 31;
+      u.uClear.value = true;
+      r.render(scene, camera);
+      u.uClear.value = false;
+      camera.layers.mask = seen;
+      for (const [o, mask, material] of kept) {
+        o.layers.mask = mask;
+        o.material = material;
+      }
+    }
+    scene.background = bg;
     r.shadowMap.autoUpdate = sh;
     r.setClearColor(cc, ca);
     const done = new Set<THREE.Skeleton>();
@@ -1262,6 +1403,8 @@ export class Painter {
     this.run(this.m.mFlow, this.flow, {
       ...surf,
       ten: this.ten.texture,
+      ldr: frame.picture,
+      thinPx: 5.5 * p.size * unit,
       swirl: p.swirl,
       worldScale: frame.scale,
       detail: p.detail,
@@ -1360,6 +1503,7 @@ export class Painter {
       variety: p.variety,
       widthPx,
       line: p.line,
+      thinPx: 5.5 * p.size * unit,
       linePx: 8 * s * unit,
       byColour,
       ink: hex(p.ink),

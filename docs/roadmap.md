@@ -15,7 +15,7 @@ Started 27 December 2026. Reasons marked "expected" have not been measured.
 ## Next: larger work
 
 - **Paint like a painter. Started.** Four styles now try lost edges, broken colour, deliberate light and shade, stepped values and drawn outlines. Next: choose a direction and develop it. Accents placed last are still untried.
-- **Harder test scenes. Started.** Six ready-made models are on the lab page: a scanned face, a walking knight, flowers in glass, a chess set, a street and a lantern at night. Still missing: a realistic face with open eyes, a textured room, and dense foliage.
+- **Harder test scenes. Started.** Six ready-made models are on the lab page: a scanned face, a walking knight, flowers in glass, a chess set, a street and a lantern at night. Four built scenes add thin things, glass, smoke and strong light. Still missing: a realistic face with open eyes, and solid sprites.
 - **Fast motion.** On the dancers, about one stroke in seven is replaced every 1/6 s, because figures move across a counting grid that is fixed on the screen and crowded cells drop strokes. Shorter strokes or stretched births on fast limbs, and motion tracking for morph targets.
 - **Paint any game.** It works from the screen alone, but paint slips on plain areas. See "Painting from a finished picture" in the technique notes. Next: time it on real GPUs, then try a plug-in for one engine, which can supply motion vectors and paint before the score bar and menus are drawn.
 - **Quality levels.** Adjust stroke count and resolution to hold a frame time on laptops and phones.
