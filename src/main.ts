@@ -7,6 +7,7 @@ import { CREDITS, MODEL_NAMES, Models, type ModelName } from './models';
 import { GpuTimer } from './gpu-timer';
 import { FrameReader } from './frame-reader';
 import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
+import { showReport } from './speed-report';
 import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
 
@@ -378,14 +379,16 @@ function start(): void {
   async function measureShared(it: Outside) {
     const button = $<HTMLButtonElement>('measure'),
       out = $('timings'),
+      report = $('report'),
       view = st.view,
       setup = () => {
         st.view = 'strokes';
         painter.repaint();
       };
     button.disabled = manual = true;
+    report.replaceChildren();
     try {
-      const tables = await speedTest([{ name: `Your window, ${st.style}`, split: true, setup }], {
+      const result = await speedTest([{ name: `Your window, ${st.style}`, split: true, setup }], {
         frame(dt, timed) {
           if (shared !== it) throw new Error('The window was closed during the test. Please try again.');
           painter.timer = outside.reader.timer = timed ? gpu : null;
@@ -395,7 +398,16 @@ function start(): void {
         timer: gpu,
         progress: (text) => (out.textContent = text),
       });
-      out.textContent = `${canvas.width} × ${canvas.height}, brush size ${painter.p.size}\n\n${tables}\n\nThis is painting alone. The window drawing itself and the browser capturing it are extra.`;
+      out.textContent = '';
+      showReport(
+        report,
+        {
+          ...result,
+          title: `Your window at ${canvas.width} × ${canvas.height}, brush size ${painter.p.size}`,
+          notes: ['This is painting alone. The window drawing itself and the browser capturing it are extra.'],
+        },
+        renderer.getContext(),
+      );
     } catch (e) {
       out.textContent = (e as Error).message;
     }
@@ -414,9 +426,16 @@ function start(): void {
       { samples, skipHidden } = painter,
       { width, height } = canvas,
       button = $<HTMLButtonElement>('measure'),
-      out = $('timings');
+      out = $('timings'),
+      report = $('report');
+    const modelTitles = Object.values(MODEL_NAMES);
     const timed = (title: string, start: () => void, style: StyleName, name = '', change = () => {}): SpeedCase => ({
       name: `${title}, ${style}${name && ', ' + name}`,
+      ...(name
+        ? { group: 'Ballroom, one thing changed', label: `${style}, ${name}` }
+        : style === 'Dabs'
+          ? { group: modelTitles.includes(title) ? 'Models, in Dabs' : 'Scenes, in Dabs', label: title }
+          : { group: 'Styles, in Ballroom', label: style }),
       split: !name,
       setup() {
         st.view = 'strokes';
@@ -431,6 +450,7 @@ function start(): void {
     const one = (scene: SceneName, style: StyleName, name?: string, change?: () => void) =>
       timed(NAMES[scene], () => pickScene(scene), style, name, change);
     button.disabled = $<HTMLButtonElement>('share').disabled = manual = true;
+    report.replaceChildren();
     st.play = st.drift = true;
     asked++; // a model still downloading must not appear halfway through
     try {
@@ -439,7 +459,7 @@ function start(): void {
       const ready = await Promise.all(
         (Object.keys(MODEL_NAMES) as ModelName[]).map(async (k) => ({ k, scene: await models.load(k) })),
       );
-      const tables = await speedTest(
+      const result = await speedTest(
         [
           one('tabletop', 'Dabs'),
           one('valley', 'Dabs'),
@@ -491,7 +511,8 @@ function start(): void {
           progress: (text) => (out.textContent = text),
         },
       );
-      out.textContent = `${width} × ${height}\n\n${tables}`;
+      out.textContent = '';
+      showReport(report, { ...result, title: `Scene lab at ${width} × ${height}` }, renderer.getContext());
     } catch (e) {
       out.textContent = (e as Error).message;
     }

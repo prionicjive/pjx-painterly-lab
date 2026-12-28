@@ -123,7 +123,7 @@ There is no sky: everything has id 1. The slow flow in quiet areas is fixed to t
 
 ## Measuring
 
-- `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most.
+- `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most. `src/speed-report.ts` shows the results in the panel and copies them as Markdown.
 - `tools/capture.mjs` paints fixed scenes in a headless browser, saves pictures, and prints coverage, stroke counts and the slide score. It counts `layers` with `skipHidden` at 0. It rewrites shader text to measure bare canvas, so it can break when the last lines of `mUnder` or `mStroke` change.
 
 ## The lab page

@@ -1,4 +1,4 @@
-// Times a fixed set of paintings and lays the results out as tables.
+// Times a fixed set of paintings. `src/speed-report.ts` lays the results out.
 //
 // The frame times come from drawing batches of frames and waiting for the GPU to finish each batch, so they hold on
 // any machine. The split by pass comes from GPU timer queries. Do not trust it on Apple's GPUs: an M5 reported 11 ms
@@ -6,11 +6,21 @@
 import type { GpuTimer } from './gpu-timer';
 
 export interface SpeedCase {
+  /** Its full name, which makes sense alone. */
   name: string;
+  /** The table it belongs in, and its name there. */
+  group?: string;
+  label?: string;
   /** Sets up the scene and brush, from a blank canvas. */
   setup(): void;
   /** Also split this one by pass, where the browser can. */
   split?: boolean;
+}
+export interface SpeedResult {
+  frames: { group: string; label: string; ms: number }[];
+  splits: { name: string; passes: Record<string, number> }[];
+  /** Why the split by pass is missing or cut short, if it is. */
+  note: string;
 }
 export interface SpeedRig {
   frame(dt: number, timed: boolean): void;
@@ -27,8 +37,6 @@ const STEP = 1 / 30,
   PER_BATCH = 8,
   SPLIT_FRAMES = 60;
 const refresh = () => new Promise((done) => requestAnimationFrame(done));
-const line = (cells: string[]) => `| ${cells.join(' | ')} |`;
-const table = (head: string[], rows: string[][]) => [head, head.map(() => '---'), ...rows].map(line).join('\n');
 
 /** The usual (median) frame time over several batches, in milliseconds. */
 async function frameTime({ frame, finish }: SpeedRig): Promise<number> {
@@ -58,9 +66,9 @@ async function passTimes({ frame }: SpeedRig, timer: GpuTimer): Promise<Record<s
   throw new Error('The GPU did not return its timings.');
 }
 
-export async function speedTest(cases: SpeedCase[], rig: SpeedRig): Promise<string> {
-  const frames: string[][] = [],
-    splits: [string, Record<string, number>][] = [];
+export async function speedTest(cases: SpeedCase[], rig: SpeedRig): Promise<SpeedResult> {
+  const frames: SpeedResult['frames'] = [],
+    splits: SpeedResult['splits'] = [];
   let note = rig.timer ? '' : 'This browser cannot split the time by pass.';
   for (const [i, c] of cases.entries()) {
     rig.progress(`Measuring ${c.name} (${i + 1} of ${cases.length})…`);
@@ -70,26 +78,14 @@ export async function speedTest(cases: SpeedCase[], rig: SpeedRig): Promise<stri
       rig.frame(STEP, false);
     }
     const ms = await frameTime(rig);
-    frames.push([c.name, ms.toFixed(1), (1000 / ms).toFixed(0)]);
+    frames.push({ group: c.group ?? '', label: c.label ?? c.name, ms });
     if (c.split && rig.timer && !note) {
       try {
-        splits.push([c.name, await passTimes(rig, rig.timer)]);
+        splits.push({ name: c.name, passes: await passTimes(rig, rig.timer) });
       } catch (e) {
         note = (e as Error).message; // the frame times still stand
       }
     }
   }
-  const out = [table(['Whole frame', 'ms', 'Frames a second'], frames)];
-  if (splits.length) {
-    const passes = Object.keys(splits[0][1]);
-    out.push(
-      'By pass, GPU ms. Not reliable on Apple GPUs.',
-      table(
-        ['Pass', ...passes],
-        splits.map(([name, r]) => [name, ...passes.map((p) => (r[p] ?? 0).toFixed(2))]),
-      ),
-    );
-  }
-  if (note) out.push(note);
-  return out.join('\n\n');
+  return { frames, splits, note };
 }
