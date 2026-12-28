@@ -553,6 +553,22 @@ What stays unfixed:
 
 `tools/package-check.mjs` passes with three.js 0.180 and 0.188, now also with an orthographic camera, a transparent canvas and custom shaders. Colors there match the unpainted scene within 1 level. 0.184 was not run again.
 
+## Unfamiliar scenes and shared windows together
+
+28 December 2026. Found when "Unfamiliar scenes" and "Steadier paint from a finished picture" were first run together. One of the new rules for scenes keeps a stroke in place when the surface under it has moved in a way that three.js does not know. A finished picture is a flat sheet, where every place counts as right, so strokes that should have gone stuck to the screen. Canvas showed through in patches on plain walls and ceilings. The rule now applies to 3D scenes only.
+
+FreeDoom, walking, 30 pictures from the screen alone, Dabs, 640 x 360. "Color" is how far the painting is from the picture, in levels of 255, and "far off" is the share of the picture more than 30 levels away. Both are measured at 160 x 90.
+
+| | Color | Far off |
+|---|---|---|
+| Steadier paint alone | 6.19 | 0.45% |
+| Unfamiliar scenes alone | 6.32 | 0.60% |
+| Both, before the fix | 6.39 | 0.54% |
+| Both, after the fix | 6.19 | 0.45% |
+
+- After the fix the numbers equal those of steadier paint alone, frame by frame. 3D scenes are identical with and without it, pixel for pixel (Dabs in Ballroom, Contour in Garden).
+- The lowest quality level does as well on the same footage: 6.24 and 0.49%. Changing level every 8 pictures gives 6.28 and 0.47%.
+
 ## Ideas, not yet tried
 
 - Broader strokes with distance, so the background gives way to the subject.
