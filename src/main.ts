@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { Painter, STYLES, type StyleName, type View } from './painter';
+import { Painter, STYLE_NAMES, STYLES, type StyleName, type View } from './painter';
 import { dancers, tabletop, valley, type LabScene } from './scenes';
 import { CREDITS, MODEL_NAMES, Models, type ModelName } from './models';
 import { GpuTimer } from './gpu-timer';
@@ -10,7 +10,9 @@ import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
 
 type SceneName = 'tabletop' | 'valley' | 'dancers';
-type SliderKey = 'size' | 'length' | 'swirl' | 'relief' | 'vary' | 'variety' | 'loose' | 'coverage' | 'repaint';
+type SliderKey =
+  | ('size' | 'length' | 'swirl' | 'relief' | 'vary' | 'variety' | 'loose' | 'coverage' | 'repaint')
+  | ('mass' | 'tint' | 'broken' | 'line' | 'lost');
 type Synced<T extends HTMLElement> = T & { sync(): void };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -36,6 +38,11 @@ const SLIDERS: [SliderKey, string, number, number][] = [
   ['loose', 'Loose edges', 0, 24],
   ['coverage', 'Coverage', 0.15, 1.3],
   ['repaint', 'Restlessness', 0, 2],
+  ['mass', 'Flat values', 0, 1],
+  ['tint', 'Light and shade tint', 0, 1],
+  ['broken', 'Broken colour', 0, 2],
+  ['line', 'Outlines', 0, 1],
+  ['lost', 'Lost edges', 0, 1],
 ];
 const st: {
   view: View;
@@ -224,12 +231,12 @@ function start(): void {
   buttons('model', MODEL_NAMES, onShow, (k) => void pickModel(k));
   const applyStyle = (k: StyleName) => {
     st.style = k;
-    Object.assign(painter.p, STYLES[k], { coverage: 1, variety: 0.5, repaint: 0 });
+    Object.assign(painter.p, STYLES[k], { repaint: 0 });
     painter.brushDirty = true;
   };
   buttons(
     'style',
-    { Dabs: 'Dabs', Swirl: 'Swirl', Knife: 'Knife', Dry: 'Dry' },
+    STYLE_NAMES,
     () => st.style,
     (k) => {
       applyStyle(k);
@@ -429,6 +436,10 @@ function start(): void {
           one('valley', 'Dabs'),
           one('dancers', 'Dabs'),
           one('dancers', 'Swirl'),
+          one('dancers', 'Sunlit'),
+          one('dancers', 'Blocks'),
+          one('dancers', 'Contour'),
+          one('dancers', 'Lamplit'),
           one('dancers', 'Dabs', 'brush size 0.6', () => (painter.p.size = 0.6)),
           // How much skipping buried paint saves.
           one('dancers', 'Swirl', 'buried paint drawn too', () => (painter.skipHidden = 0)),

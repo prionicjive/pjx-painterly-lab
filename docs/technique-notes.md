@@ -9,7 +9,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Reads colour, position, surface direction and motion from each frame.
 - Each stroke remembers a spot in the world and rides and turns with that surface. New ones appear only where coverage thins. There are about 60,000-200,000, depending on the picture and brush.
 - Paint thickness, canvas texture and colour grading are post-processing.
-- Styles: Dabs, Swirl, Knife, Dry.
+- Styles: Dabs, Swirl, Knife and Dry paint the colours they see. Sunlit, Blocks, Contour and Lamplit also change them; see "Painting styles".
 
 ## Prototype findings
 
@@ -200,6 +200,38 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 - Two brushes became the default after this run: 1.7 ms faster with small brushes and 0.3 ms slower in Swirl. Dabs at size 1 has not been timed with two, nor anything on the RTX 4080.
 - Skipping saves a third of a Swirl frame but only about a tenth with small brushes. There, most of the gain came from fewer pieces and less data per pixel.
 - Fewer shaded pixels is not the whole story: a third brush shades fewer still, but working out its many strokes twice costs more than that saves when they are small.
+
+## Painting styles
+
+27 December 2026, 480 x 270, `tools/capture.mjs`. Four looks built from the same strokes. Nothing is tuned for a scene.
+
+| Style | What it does |
+|---|---|
+| Sunlit | Short touches that differ in hue but not lightness, violet darks, no black |
+| Blocks | Large flat strokes, about five values, red canvas showing through |
+| Contour | Dark blue outlines around flat, strong colour, long curving strokes |
+| Lamplit | Earth colours, thick lights over thin darks, edges lost where both sides are dark |
+
+| Style, scene | Bare canvas | Strokes | Layers | Follows | Slide | Usual slip |
+|---|---|---|---|---|---|---|
+| Dabs, Ballroom | 0.5% | 99,000 | 17.3 | 0.48 | 0.02 | 1.8° |
+| Sunlit, Ballroom | 0.7% | 92,000 | 11.9 | 0.49 | 0.01 | 1.9° |
+| Sunlit, Valley | 0.4% | 97,000 | 12.9 | 0.54 | 0.00 | 2.6° |
+| Blocks, Ballroom | 0.5% | 25,000 | 11.7 | 0.55 | 0.00 | 1.9° |
+| Blocks, Valley | 0.5% | 27,000 | 12.4 | 0.59 | 0.00 | 2.3° |
+| Contour, Ballroom | 0.0% | 82,000 | 33.4 | 0.42 | 0.01 | 1.9° |
+| Contour, Valley | 0.0% | 87,000 | 34.6 | 0.50 | 0.00 | 2.3° |
+| Lamplit, Ballroom | 0.1% | 66,000 | 22.9 | 0.59 | 0.11 | 1.8° |
+| Lamplit, Valley | 0.1% | 70,000 | 24.8 | 0.60 | 0.01 | 2.4° |
+
+- Dabs and Swirl are identical to before, pixel for pixel.
+- Broken colour at full strength reads as confetti and hides the form. A bit under half is enough.
+- Stepped values need little randomness between strokes. With more, dark areas turned into a chequer of black and grey.
+- Outlines swallowed flower stems and petals until they were made finer on small shapes and left off where both sides fall away.
+- Lamplit's higher slide score is probably the canvas texture under its thin darks, which is fixed to the screen. This was not isolated.
+- The bare rim behind fast figures shows more where the canvas colour is strong, as in Blocks.
+- They also work from a finished picture alone, with coverage as good. Contour then gets fewer and thinner lines, only where the colour changes strongly.
+- Not timed on a real GPU yet. The speed test includes all four. Contour has the most paint per pixel, so it should be the slowest.
 
 ## Ideas, not yet tried
 
