@@ -11,9 +11,9 @@ Most of it is in `src/painter.ts`, and pass 3 in `src/surfaces.ts`. `Painter.ren
 | 3 | `Surfaces` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal + form of see-through things, world motion + spin. Draws the scene's geometry a second time. See "See-through things" |
 | 4 | `mTensor`, `mBlur` x 2 | half | Edges found in colour, normals and depth, smoothed |
 | 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), which brush belongs here (`w`, 0 to 3) |
-| 6 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
-| 7 | `mUpdate` | the pool, 3 targets | Moves, ages, removes and creates strokes |
-| 8 | `mNear` | full, 2 x 32-bit float | Distance and object id: all a stroke needs to know per pixel, in a quarter of the space |
+| 6 | `mNear` | full, 2 x 32-bit float | Distance and object id: all a stroke needs to know per pixel, in a quarter of the space |
+| 7 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
+| 8 | `mUpdate` | the pool, 3 targets | Moves, ages, removes and creates strokes |
 | 9 | `mUnder` | full, 2 targets | Toned canvas under the paint, with alpha 0 |
 | 10 | `mCore` | the same, depth only | How high the solid paint reaches in each pixel. See below |
 | 11 | `mStroke` | the same | Every stroke as a bent ribbon, blended into colour and paint height. Alpha ends up as how much of the pixel is painted |
@@ -98,7 +98,7 @@ Each step, a stroke:
 3. Turns with its surface: its direction is laid flat on the new normal, then turned by the spin, which is how far the surface rotated about its normal since the last frame. The surface pass gets the spin from how motion varies across each triangle, so it works for rigid and skinned meshes with no extra memory.
 4. Eases its colour towards what is now under it, and its direction slowly (over about 1 s) towards the flow.
 
-An empty slot tries four random places and starts a stroke at the one that is thinnest. `mCount` leaves out strokes that something has just passed in front of. It also tries twelve for canvas left bare in the last frame, read from the alpha of `paint`, because the count misses strips narrower than a cell. Those strokes start half laid.
+An empty slot tries four random places and starts a stroke at the one that is thinnest. `mCount` leaves out strokes that something has just passed in front of. It reads `mNear` first, because every stroke goes through it and most are not covered. It also tries twelve for canvas left bare in the last frame, read from the alpha of `paint`, because the count misses strips narrower than a cell. Those strokes start half laid.
 
 A new stroke also gets a shape (round, flat, dragged or smeared: the four rows of the `mBrush` texture) and a size, from `make` in `mUpdate`, and keeps both for life. `variety` sets how far they differ. Both even out as `flow.w` goes from 0.9 to 2.2, so shapes with detail are painted as before.
 

@@ -606,7 +606,7 @@ What stays unfixed:
 - **Several scenes at once** share one depth. If the page puts a second scene on top of a first by clearing the depth between them, paint may follow the hidden one.
 - **The margin** round the picture has mirrored colors, so a stroke that enters at an edge can have a slightly wrong color at first.
 - **Very small text and dots** drawn by an effect blur, as they do anywhere.
-- **Frame time has not been measured.** The page's own steps cost what they did. Painting adds a copy of the canvas, but skips drawing the scene once more with smoothing. The lab's speed test now has two lines for it, "with effects" and "with effects, not painted". Their difference is what painting costs.
+- **Frame time** on the M5 laptop, Ballroom in Dabs: 11.3 ms with effects, 2.2 ms with effects but not painted, 11.0 ms with no effects. The page's own steps cost what they did. Painting adds a copy of the canvas, but skips drawing the scene once more with smoothing.
 - Not tried: real GPUs, Firefox, Safari, and effects from other libraries, such as pmndrs/postprocessing.
 
 ## Swarms and flocks
@@ -643,9 +643,42 @@ The lab scenes, `tools/capture.mjs`, 480 x 270, Dabs unless noted:
 | Campfire | 0.1 / 0.1% | 17.2 / 17.3 | 0.52 / 0.52 | not measured |
 
 - Slide stays at 0.00 in all of them.
-- **Frame time has not been measured**, because this ran without a GPU. The added work is a second run of vertex shaders that a page wrote itself, up to 72 more surface reads for a stroke that has lost its surface, up to four for a covered sky stroke, and three reads for every stroke when strokes are counted. Only the last is paid in every scene.
+- Frame time: see "The overnight work, timed". The example pages themselves have not been timed. The added work is a second run of vertex shaders that a page wrote itself, a search of up to 24 places for a stroke that has lost its surface, up to four reads for a covered sky stroke, and a check of every stroke when strokes are counted.
 - Not known: shaders that read a texture overwritten in place, or attributes other than `position` that the page changes. There, strokes stay on the surface as before.
 - **Tried and dropped, for a fade between two scenes** (webgl_postprocessing_transition): strokes that also stop where the picture's color changes, as for a finished picture. Color went from 12.7 to 10.8, but bare canvas from 0.4 to 2.3%, and it looked much the same.
+
+## The overnight work, timed
+
+28 December 2026, M5 laptop at 1718 x 1222, one run, with everything from "Quality that follows the device" to "Swarms and flocks" in. "Before" is the run in "Spokes, clear glass and grass", hours earlier. Ballroom and Dabs unless noted. Not timed on the RTX 4080.
+
+| Whole frame, ms (frames a second) | Before | After |
+|---|---|---|
+| Size 0.6 | 14.4 (70) | 17.2 (58) |
+| Size 1 | 10.4 (96) | 11.0 (91) |
+| Swirl | 13.9 (72) | 15.5 (64) |
+| Sunlit | 10.0 (100) | 11.2 (89) |
+| Blocks | 7.9 (126) | 8.4 (119) |
+| Contour | 13.6 (73) | 14.6 (68) |
+| Lamplit | 11.3 (89) | 12.3 (81) |
+| Tabletop | 9.6 (104) | 9.9 (101) |
+| Valley | 9.6 (104) | 9.7 (103) |
+| Garden | 11.1 (90) | 11.6 (86) |
+| Glass | 11.3 (88) | 11.5 (87) |
+| Campfire | 9.9 (101) | 9.8 (102) |
+| Studio | 9.9 (101) | 10.2 (98) |
+| Portrait | 8.2 (122) | 8.4 (120) |
+| Knight | 9.0 (112) | 9.3 (108) |
+| Flowers | 9.8 (102) | 10.1 (99) |
+| Chess | 12.3 (81) | 12.7 (79) |
+| Tokyo | 11.2 (89) | 11.1 (90) |
+| Lantern | 7.7 (130) | 7.8 (128) |
+
+- Everything at its usual settings passes 60 fps. Swirl has the least to spare. Size 0.6 no longer does.
+- Other scenes and models took 2% longer on average, but Ballroom took 6% longer in Dabs, 6-12% in the other styles and 19% at size 0.6. Dabs in Ballroom ran again at the end and took 11.5 ms, so heat explains part of it.
+- With effects, Ballroom in Dabs takes 11.3 ms (88 fps), and 2.2 ms with effects but no paint. Painting a page with effects costs about as much as painting a scene (9.1 ms each).
+- **What probably got slower**, from reading the code, not from timing: "Swarms and flocks" made every stroke read the surface three times when strokes are counted, which weighs most with small brushes, and made each lost stroke search up to 24 places, which weighs most where things move.
+- **What was done.** Counting now needs one small read for most strokes, from the texture that the brush uses anyway. The search now needs one read, not two or three, for each place where nothing moves. The paint is identical: every frame compared was the same, byte for byte (Ballroom at size 0.6, and three frames each of the flamingos and webgl_animation_skinning_morph).
+- **How much that wins back has not been measured.** It needs the speed test on the laptop, back to back with the version before.
 
 ## Ideas, not yet tried
 
