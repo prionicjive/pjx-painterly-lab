@@ -61,9 +61,10 @@ export class Painterly {
    * Paint one frame, where `renderer.render` would have drawn it: on the canvas, or in the current render target, which
    * then receives display colors. `seconds` is the time since the last frame. Give it only to step at a fixed rate.
    */
-  render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, seconds?: number): void {
+  render(scene: THREE.Scene, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, seconds?: number): void {
     if (this.disposed) throw new Error('This Painterly was disposed of.');
-    if (!camera.isPerspectiveCamera) throw new Error('Painterly needs a PerspectiveCamera.');
+    if (!(camera instanceof THREE.PerspectiveCamera || camera instanceof THREE.OrthographicCamera))
+      throw new Error('Painterly needs a PerspectiveCamera or an OrthographicCamera.');
     const { painter, renderer, size } = this,
       target = renderer.getRenderTarget(),
       now = performance.now(),

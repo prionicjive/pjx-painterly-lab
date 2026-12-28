@@ -90,7 +90,8 @@ async function captureAndSave(scene) {
 // Runs in the page.
 async function measure({ scene, style, size, set, view, given, quality, width, height }) {
   const { lab } = window,
-    { renderer, painter, camera, ctl, st, THREE } = lab;
+    { renderer, painter, camera, ctl, st, THREE } = lab,
+    ids = painter.surfaces?.ids ?? painter.ids; // an older checkout keeps them in the painter itself
   lab.hold(true);
   await new Promise((r) => setTimeout(r, 200)); // let the page's own resize settle first
   st.view = view;
@@ -273,7 +274,7 @@ async function measure({ scene, style, size, set, view, given, quality, width, h
     const look = () => {
       const poses = new Map();
       lab.cur.scene.traverse((o) => {
-        if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh) poses.set(painter.ids.get(o), o.matrixWorld.clone());
+        if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh) poses.set(ids.get(o), o.matrixWorld.clone());
       });
       const [life, seed, dir] = [0, 1, 2].map((k) => read(painter.state[0], k));
       const pos = read(painter.gRT),
