@@ -262,6 +262,7 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 - The rest were at edges where a turning shape brings new surface into view. Empty fine slots now also look for outline that has no ink yet.
 - Dark figures score lower because ink is not added where the paint is already about as dark. Those gaps hardly show.
 - With nothing on top, lines came out too thick and filled the dancers' arms. They are now about two thirds as wide.
+- Ink that loses its surface now goes at once. When it faded like other paint, the knight's swinging sword left dark specks on the sky.
 - Lines are left off hairline cracks, such as the gaps between floor tiles, and where a shape is only a few strokes thick. The tiny daisies in Tabletop still fill mostly with ink.
 - Layers, stroke counts, slide, follows and slip did not change. Dabs and Blocks are identical, pixel for pixel.
 - Not timed on a real GPU. Contour now works out its fine strokes twice and does more searching, so it should be somewhat slower. The other styles do not pay for it.
