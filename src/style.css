@@ -215,9 +215,7 @@ input[type='range'] {
 }
 #timings {
   margin: 8px 0;
-  overflow-x: auto;
-  font-size: 12px;
-  color: var(--soft);
+  font-size: 14px;
 }
 #timings:empty {
   display: none;
@@ -255,4 +253,82 @@ a {
 button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+#report {
+  margin: 6px 0 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#report:empty,
+#report p:empty {
+  display: none;
+}
+#report button {
+  width: 100%;
+}
+#report p {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+#report .title {
+  margin-top: 12px;
+  color: var(--ink);
+  font-weight: 700;
+}
+#report textarea {
+  display: block;
+  width: 100%;
+  height: 80px;
+  margin-top: 6px;
+}
+#report table {
+  width: 100%;
+  margin-top: 14px;
+  border-collapse: collapse;
+}
+#report caption {
+  text-align: left;
+  font-weight: 700;
+}
+#report th {
+  text-align: left;
+  font-weight: 400;
+}
+#report th[scope='col'] {
+  color: var(--soft);
+  font-size: 12px;
+}
+#report td,
+#report th:not(:first-child) {
+  width: 44px;
+  text-align: right;
+}
+#report td,
+#report th {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: bottom;
+}
+#report details {
+  overflow-x: auto;
+  margin-top: 14px;
+}
+#report summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+#report .passes {
+  margin-top: 4px;
+}
+#report .passes th[scope='col'],
+#report .passes td {
+  width: auto;
+  padding-right: 6px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.25;
+}
+#report .passes th[colspan] {
+  padding-bottom: 0;
+  border-bottom: 0;
 }

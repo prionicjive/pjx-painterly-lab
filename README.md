@@ -18,7 +18,7 @@ npm run check    # what to run before pushing
 - `src/scenes.ts`: ordinary test scenes with no paint-specific code.
 - `src/hard-scenes.ts`: scenes that are hard to paint: fine detail, glass, smoke and strong light.
 - `src/models.ts`: ready-made models, and any `.glb` you open. The files are in `public/models`, with their [credits and licences](public/models/CREDITS.md).
-- `src/gpu-timer.ts`, `src/speed-test.ts`: GPU time for each part of a frame.
+- `src/gpu-timer.ts`, `src/speed-test.ts`, `src/speed-report.ts`: GPU time for each part of a frame, and the results shown and copied.
 - `tools/capture.mjs`: pictures and measurements for before-and-after comparisons.
 - `src/main.ts`, `src/style.css`, `index.html`: the lab page and its controls.
 - `docs/`: [how the renderer works](docs/architecture.md), [technique notes](docs/technique-notes.md) and the [roadmap](docs/roadmap.md).

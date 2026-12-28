@@ -6,6 +6,7 @@ import { GpuTimer } from './gpu-timer';
 import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
 import { Painter, STYLE_NAMES, STYLES, type StyleName, type View } from './painter';
 import { dancers } from './scenes';
+import { showReport } from './speed-report';
 import { speedTest, type SpeedCase } from './speed-test';
 import './style.css';
 
@@ -155,10 +156,12 @@ function start(): void {
   $('measure').onclick = async () => {
     const button = $<HTMLButtonElement>('measure'),
       out = $('timings'),
+      report = $('report'),
       gl = renderer.getContext(),
       shared = source, // time this if there is one, with the brush as it is; otherwise the test scene
       kept = { view, style, given: blinkers.given, size: painter.p.size };
     button.disabled = manual = true;
+    report.replaceChildren();
     const one = (name: string, change: () => void): SpeedCase => ({
       name,
       split: true,
@@ -179,7 +182,7 @@ function start(): void {
           painter.repaint();
         },
       });
-      const tables = await speedTest(
+      const result = await speedTest(
         shared
           ? [show('Painted')]
           : [
@@ -203,10 +206,18 @@ function start(): void {
       const what = shared
         ? `Your picture (${shared.width} × ${shared.height}), ${style}, size ${kept.size}`
         : 'Ballroom, Dabs';
-      out.textContent = `${what}, painted at ${canvas.width} × ${canvas.height}\n\n${tables}`;
-      if (shared)
-        out.textContent +=
-          '\n\nThis is painting alone. The game drawing itself and the browser capturing it are extra.';
+      out.textContent = '';
+      showReport(
+        report,
+        {
+          ...result,
+          title: `${what}, painted at ${canvas.width} × ${canvas.height}`,
+          notes: shared
+            ? ['This is painting alone. The game drawing itself and the browser capturing it are extra.']
+            : [],
+        },
+        gl,
+      );
     } catch (e) {
       out.textContent = (e as Error).message;
     }
