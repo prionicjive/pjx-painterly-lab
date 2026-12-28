@@ -324,7 +324,7 @@ Frame time on the M5 laptop at 1718 x 1222, one run. "Before" comes from the ear
 
 28 December 2026. Dabs at size 0.6 keeps about 230,000 strokes, and took 15.9 ms on the M5 laptop against 10.9 at size 1. The changes aim at the cost per stroke:
 
-- **Less data per corner.** A stroke handed 23 numbers to its pixels for each of its corners, and the last to be added were followed by a slower frame in every style. Colors, sizes and places are now packed into 12, and 10 in the pass that finds solid paint. Laptop GPUs write these to memory and read them back, so this is expected to matter most there.
+- **Less data per corner.** A stroke handed 23 numbers to its pixels for each of its corners, and the last to be added were followed by a slower frame in every style. Colors, sizes and places are now packed into 12, and 10 in the pass that finds solid paint. Laptop GPUs write these to memory and read them back, so this was expected to matter most there.
 - **Fewer corners.** Strokes shorter than 12 px (in 800ths of the height) are now one straight piece: the fine and finest brushes at size 0.6, and the finest at size 1. With small brushes that is about 16% fewer corners.
 - **No repeated lookups where nothing moves.** A stroke looked up its surface four times a step to follow motion. It now stops as soon as the answer settles, which is at once on still things.
 
@@ -336,7 +336,35 @@ Tried and dropped: following the flow in two steps instead of four on short stro
 | Campfire | 0.3 / 0.3% | 229,000 / 229,000 | 17.1 / 17.1 | 0.46 / 0.47 | 0.00 / 0.00 | not measured |
 
 - 0.4% of the pixels in Portrait at size 0.6 differ visibly (more than 8 levels of 255), nearly all from the straight strokes. Side by side, the face looks the same.
-- Not yet timed on a real GPU. The speed test has a new line, small brushes at half the pixels, to show how much of what is left is per stroke.
+
+Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. Ballroom and Dabs unless noted.
+
+| Whole frame, ms (frames a second) | Before | After |
+|---|---|---|
+| Size 0.6 | 16.2 (62) | 14.0 (72) |
+| Size 0.6, buried paint drawn too | 18.0 (55) | 15.6 (64) |
+| Size 0.6, half the pixels | not measured | 10.6 (94) |
+| Size 1 | 11.0 (91) | 10.2 (98) |
+| Swirl | 14.8 (68) | 13.5 (74) |
+| Sunlit | 11.2 (89) | 9.6 (104) |
+| Blocks | 8.0 (125) | 7.7 (130) |
+| Contour | 14.6 (69) | 13.5 (74) |
+| Lamplit | 11.8 (84) | 10.9 (92) |
+| Tabletop | 10.2 (98) | 9.5 (105) |
+| Valley | 10.4 (96) | 9.1 (110) |
+| Garden | 12.1 (83) | 10.7 (93) |
+| Glass | 12.2 (82) | 10.9 (92) |
+| Campfire | 10.7 (93) | 9.9 (101) |
+| Studio | 10.3 (97) | 9.7 (104) |
+| Portrait | 8.6 (116) | 8.1 (123) |
+| Knight | 9.5 (105) | 8.9 (113) |
+| Flowers | 10.3 (97) | 9.5 (106) |
+| Chess | 13.3 (75) | 12.1 (83) |
+| Tokyo | 11.9 (84) | 11.0 (91) |
+| Lantern | 8.1 (123) | 7.6 (131) |
+
+- Small brushes take 14% less time, and every scene and style at its usual size 4-14% less, 8% on average. How much each of the three changes gives was not measured. Not timed on the RTX 4080.
+- Halving the pixels takes 3.4 ms off a frame with small brushes. If that scales evenly, about half of the frame is per pixel, 1.9 ms is the scene itself, and the other third is mostly per stroke.
 
 ## Ideas, not yet tried
 
