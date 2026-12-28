@@ -36,13 +36,17 @@ A pixel's paint belongs to the surface that is mostly seen there. `solidity` rea
 - Where a surface is at least half solid, it carries strokes, like a leaf on a cut-out card.
 - Where it is less solid, it leaves no position, so the strokes sit on what is behind it.
 - Materials that only add, subtract or multiply (flames, light beams) never carry strokes.
-- Glass and water, which are see-through without a picture, are drawn once more by `gclear`. It adds a trace of their form to the normal's `w`, strongest at the rim. `mTensor` reads it, so strokes follow a bottle, and Contour's lines run along it. `mNear` passes it on as the fraction of the object id, so that strokes stop at the rim. This needs `EXT_float_blend`; without it, only the trace is missing.
+- Glass and water, which are see-through without a picture, are drawn once more by `gclear`. It adds a trace of their form to the normal's `w`, strongest at the rim. `mTensor` reads it, so strokes follow a bottle, and Contour's lines run along it. `mNear` passes it on as the fraction of the object id, so that strokes stop at the rim. In styles without lines, `rim` in `mUpdate` also paints the rim lighter or darker than what is behind it, where the picture hardly shows it. This needs `EXT_float_blend`; without it, only the trace is missing.
 
 The layers and materials of these meshes are changed during the pass and put back after it.
 
 ### Thin things
 
-`thin` finds a line or a dot: its color differs from the picture on both sides, where an edge differs on one only. `mFlow` asks for the finest brush there. Because small shapes compete for the same strokes, empty finest slots in `mUpdate` also look for a thin thing that last frame's paint does not show, move onto its brightest or darkest pixel with `onto`, and start a stroke that is marked by its shape number (1). Marked strokes may be twice as crowded, and go at once when the thing has left. All finest strokes also stop where the picture's color differs from the color at their center, so that they do not cover a wire beside them.
+`thin` finds a line or a dot: its color differs from the picture on both sides, where an edge differs on one only. `mFlow` asks for the finest brush there. Because small shapes compete for the same strokes, empty finest slots in `mUpdate` also look for a thin thing that last frame's paint does not show, move onto its brightest or darkest pixel with `onto`, and start a stroke that is marked by its shape number (1). Marked strokes may be twice as crowded, and go at once when the thing has left.
+
+Marked strokes are lines, not dabs. `runs` finds the way the line goes from the picture, because the flow is too coarse, and they keep that direction as they turn with the surface. They do not bend. The surface pass has no smoothing, so a line thinner than a pixel is missing from some of its pixels: `front` finds the nearest surface around a new stroke, a living one looks one pixel around when it loses its surface, and its pixels are not tested against the surface at all, only against its color.
+
+All finest strokes also stop where the picture's color differs from the color at their center, so that they do not cover a wire beside them.
 
 ## A stroke
 
@@ -83,7 +87,7 @@ A new stroke also gets a shape (round, flat, dragged or smeared: the four rows o
 A `BrushStyle` sets the brush, and also what a painter would choose rather than copy. Everything works from the picture and distances alone.
 
 - **Colour** (`mass`, `lift`, `tint`, `broken`, `mute`) is worked out per stroke, by `mixed` in the stroke's vertex shader. The pool keeps the colour as seen, so these settings are live.
-- **Outlines** (`line`, `ink`): `outline` in `mUpdate` finds places just inside a drop in distance, and fine strokes there take the ink colour. On a flat surface 1/distance changes evenly, so floors get no lines. An edge that the picture does not show, as in smoke or haze, gets none either. It also looks further out and in, to leave out cracks and very thin shapes. These strokes are painted last, by two more ribbons (`lines`) that skip all other strokes, as the ordinary ones skip these. Empty fine slots look for outline that has no ink yet. A bare picture has no distances, so there the darker side of a strong colour edge is used.
+- **Outlines** (`line`, `ink`): `outline` in `mUpdate` finds places just inside a drop in distance, and fine strokes there take the ink colour. On a flat surface 1/distance changes evenly, so floors get no lines. An edge that the picture does not show, as in smoke or haze, gets none either. It also looks further out and in, to leave out cracks and very thin shapes such as blades of grass (`broad`). These strokes are painted last, by two more ribbons (`lines`) that skip all other strokes, as the ordinary ones skip these. Empty fine slots look for outline that has no ink yet. A bare picture has no distances, so there the darker side of a strong colour edge is used.
 - **Lost edges** (`lost`): a stroke may run past an edge when its colour is close to the blurred picture around it.
 - **Paint and canvas**: `body` makes lights thick and darks thin, `bare` sets how much of the toned canvas's own colour shows, and `detail` below 1 leaves out fine strokes.
 

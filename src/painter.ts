@@ -483,8 +483,9 @@ ${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textu
       LAYER +
       `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform vec3 right,up,ink;
 ${THIN}// The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
-vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;float t=.5*atan(d.y,d.x);vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
+vec3 laid(float t,S s){vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
+vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;return laid(.5*atan(d.y,d.x),s);}
 float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);return 4.*coverage*k;}
 // How surely this is just inside an outline. Across a flat surface 1/distance changes evenly, so a dip on either side means
 // that something further away begins there. A bare picture has no distances: there, take the darker side of a colour edge.
@@ -500,17 +501,33 @@ float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w);S s=surf(uv)
   float ka=a.id<.5?0.:w/dot(z,vec4(a.P,1.)),kb=b.id<.5?0.:w/dot(z,vec4(b.P,1.));
   float near=max(ka,kb),dip=smoothstep(.02,.07,2.-ka-kb)*smoothstep(.9,.97,near);   // not where both sides fall away: a stem would be all line
   // Look further out too, so that a mere crack gets no line, and further in, so that a petal is not all line.
-  if(dip>e){vec2 o=ka<kb?d:-d;S f=surf(uv+o*1.5),g=surf(uv-o*4.);float kf=f.id<.5?0.:w/dot(z,vec4(f.P,1.)),kg=g.id<.5?0.:w/dot(z,vec4(g.P,1.));
+  if(dip>e){vec2 o=ka<kb?d:-d;S f=surf(uv+o*1.5),g=surf(uv-o*4.),h=surf(uv-o*2.);float kf=f.id<.5?0.:w/dot(z,vec4(f.P,1.)),kg=g.id<.5?0.:w/dot(z,vec4(g.P,1.)),kh=h.id<.5?0.:w/dot(z,vec4(h.P,1.)),ki=ka<kb?kb:ka;
+   // Nor does a blade of grass: a little further in, its surface has ended too, even if another begins close behind it.
+   float broad=1.-smoothstep(.006,.018,max(max(1.+kh-2.*ki,1.+kg-2.*kh)*.5,kg<kh?2.*kh-kg-1.:0.)-.15*abs(1.-kg));
    // An edge that the picture does not show, because it is lost in smoke or haze, gets no line either.
    float shown=smoothstep(.04,.11,distance(textureLod(ldr,uv+o*1.3,1.).rgb,textureLod(ldr,uv-o*.7,1.).rgb));
-   e=max(e,min(dip,smoothstep(.02,.07,2.-kf-near))*smoothstep(.85,.95,kg)*shown);}}
+   e=max(e,min(dip,smoothstep(.02,.07,2.-kf-near))*smoothstep(.85,.95,kg)*broad*shown);}}
  return e;}
 // The pixel near uv that stands out most, because a line or a dot is easily missed by a few pixels.
 vec2 onto(vec2 uv){vec3 around=textureLod(ldr,uv,3.).rgb;vec2 to=uv;float most=0.;
  for(int i=0;i<9;i++){vec2 u=(floor(uv*res)+vec2(i%3,i/3)*2.-1.5)/res;float d=distance(textureLod(ldr,u,0.).rgb,around);if(d>most){most=d;to=u;}}return to;}
+// Clear glass changes the picture so little that strokes lose it. Painters then set down its rim lighter than what is behind it,
+// or darker where that is light. How much to change the color by, less where the rim shows anyway.
+float rim(vec2 uv,S s){float e=0.,r=linePx*.7,far=s.id<.5?1e9:distance(s.P,cam);for(int i=0;i<4;i++){float t=float(i)*.7854;vec2 d=vec2(cos(t),sin(t))*r/res;
+  for(float k=-1.;k<2.;k+=2.){S o=surf(uv+d*k);if(o.clear>=s.clear-.1||(o.id>.5&&distance(o.P,cam)<far*.97))continue;   // not where a nearer thing only covers it
+   e=max(e,smoothstep(.1,.35,s.clear-o.clear)*(1.-smoothstep(.12,.3,distance(textureLod(ldr,uv+d*k,1.).rgb,textureLod(ldr,uv,1.).rgb))));}}
+ return e*(luma(textureLod(ldr,uv,5.).rgb)>.62?-.25:.25);}
+// The way a line runs from here: the direction in which the picture changes least. In radians on the screen.
+float runs(vec2 uv,vec3 c){float best=1e9,to=0.;for(int i=0;i<16;i++){float t=float(i)*.19635,m=0.;vec2 d=vec2(cos(t),sin(t))/res;
+  for(float k=1.5;k<thinPx*1.6;k+=1.5)m+=min(.5,distance(textureLod(ldr,uv+d*k,0.).rgb,c))+min(.5,distance(textureLod(ldr,uv-d*k,0.).rgb,c));
+  if(m<best){best=m;to=t;}}return to;}
+// The closest surface within a pixel of uv. A line thinner than a pixel is in the picture, but only in some pixels of the surfaces.
+vec2 front(vec2 uv){vec2 to=uv;float most=1e9;for(int i=0;i<9;i++){vec2 u=uv+(vec2(i%3,i/3)-1.)/res;S s=surf(u);float d=distance(s.P,cam);if(d<most*.999){most=d;to=u;}}return to;}
 float inked;   // set by pick(): how much of the colour is ink
-vec3 pick(vec2 uv,int L){inked=0.;vec3 c=textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;
- if(line>0.&&L>1){inked=line*outline(uv);c=mix(c,ink*(.7+.6*luma(c)),inked);}return c;}
+vec3 pick(vec2 uv,int L,bool mark){inked=0.;vec3 c=textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;if(mark)return c;
+ if(line>0.&&L>1){inked=line*outline(uv);c=mix(c,ink*(.7+.6*luma(c)),inked);}
+ else if(L>1){S s=surf(uv);if(s.clear>.3)c=clamp(c+rim(uv,s),0.,1.);}
+ return c;}
 // Shape and size of a new stroke, kept for life. Whole part: 0 round, 1 flat, 2 dragged dry, 3 smeared thick; lights get
 // thick paint, darks thin. The rest: its size, 0 to 1. Both even out where the picture has detail.
 float make(vec2 uv,vec3 c,int L,vec2 x){float calm=L==3?0.:1.-smoothstep(.9,2.2,textureLod(flow,uv,0.).w),light=smoothstep(.35,.8,luma(c));
@@ -519,23 +536,25 @@ float make(vec2 uv,vec3 c,int L,vec2 x){float calm=L==3?0.:1.-smoothstep(.9,2.2,
 void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
  vec4 a=texelFetch(s0,ij,0),b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);float life=wipe?0.:a.w;
  vec4 rnd=rnd4(ij,frame,0);
- if(life!=0.){vec3 P=a.xyz;bool ok=false;vec2 q=proj(P).xy;S s=surf(q),now=s;
+ if(life!=0.){vec3 P=a.xyz;bool ok=false,mark=L==3&&c.w>=.25&&c.w<.5;   // mark: laid on a line or a dot, see below
+  vec2 q=proj(P).xy;S s=surf(q),now=s;
   if(distance(P,cam)>skyR*.8){ok=s.id<.5;P=cam+normalize(P-cam)*skyR;q=proj(P).xy;}
   else{float w=proj(P).z,tol=pxW*w*4./max(.2,dot(s.N,normalize(cam-s.P)));
    float e0=s.id<.5?1e9:distance(s.P-s.D,P)+length(s.D)*.01;vec3 D=s.D;     // e0: still under the same pixel?
    vec2 q1=q;vec3 was=vec3(0.);S s1=s;for(int i=0;i<3&&D!=was;i++){was=D;q1=proj(P+D).xy;s1=surf(q1);D=s1.D;}   // done once it settles, which is at once where nothing moves
    float e1=s1.id<.5?1e9:distance(s1.P-s1.D,P);
    if(e0<=e1){D=s.D;s1=s;e1=e0;}
+   if(mark&&e1>=tol){for(int i=0;i<9;i++){S o=surf(q1+(vec2(i%3,i/3)-1.)/res);float e=o.id<.5?1e9:distance(o.P-o.D,P);if(e<e1){e1=e;s1=o;D=o.D;}}}   // it may be missing from this pixel only
    if(e1<tol){ok=true;now=s1;P+=D;if(dot(D,D)>0.)P-=s1.N*dot(P-s1.P,s1.N);}
    vec3 r=proj(P);q=r.xy;if(r.z<=0.)q=vec2(-9.);}
   if(any(lessThan(q,vec2(-.03)))||any(greaterThan(q,vec2(1.03))))life=0.;
   else if(life<0.)life=min(0.,life+dt*3.);
   else{life=ok?min(1.,life+dt*(since<2.5?3.:9.)):life-dt*(b.w<1.?7.:60.);if(life<=0.)life=0.;   // ink that has lost its edge would show as a speck
    vec2 qc=clamp(q,0.,1.);
-   if(ok){vec3 t=pick(qc,L);b.w=fract(b.w)+step(.35,inked);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
+   if(ok){vec3 t=pick(mark?onto(qc):qc,L,mark);b.w=fract(b.w)+step(.35,inked);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
   vec3 T=c.xyz-now.N*dot(c.xyz,now.N);T=normalize(T+1e-6);T=T*cos(now.spin)+cross(now.N,T)*sin(now.spin);   // turn with the surface
-  vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;c.xyz=normalize(mix(T,F,1.-exp(-dt))+1e-6);   // and settle slowly into the flow
-  float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);bool mark=L==3&&c.w>=.25;if(mark)full*=2.;   // see below
+  if(!mark){vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;T=mix(T,F,1.-exp(-dt));}c.xyz=normalize(T+1e-6);   // and settle slowly into the flow
+  float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);if(mark)full*=2.;
   if(n>full*1.6+min(full,1.)&&rnd.x<(n-full*1.6)/n*dt*(mark?30.:3.))life=mark?0.:-1.;   // at once, or sparks would leave trails
   if(rnd.y<repaint*dt)life=-1.;}}
   a=vec4(P,life);
@@ -554,7 +573,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   bool bare=p.a<=.5,plain=line>0.&&L>1&&luma(p.rgb)>luma(ink)+.2;if(!bare&&!plain)continue;
   float T=want(u,L);if(T<=.4||texelFetch(cnt,cellTexel(u,L),0).r>=T*1.6)continue;
   if(bare||line*outline(u)>.5){need=1.;best=u;begin=.5;}}   // half laid already, to close the gap at once
-   if(need>.12){S s=surf(best);a=vec4(s.P,begin);b.rgb=pick(best,L);b.w=min(rnd.x,.9999999)+step(.35,inked);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25+(mark?.25:0.));}}
+   if(need>.12){vec2 at=mark?front(best):best;S s=surf(at);a=vec4(s.P,begin);b.rgb=pick(best,L,mark);b.w=min(rnd.x,.9999999)+step(.35,inked);c=vec4((mark?laid(runs(best,textureLod(ldr,best,0.).rgb),s):along(best,s))*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25+(mark?.25:0.));}}
  }
  o0=a;o1=b;o2=c;}`,
     {
@@ -863,16 +882,16 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
  W*=mk==1.?1.25:mk==2.?.8:mk==3.?1.3:1.;Ln*=mk==1.?.75:mk==2.?1.35:mk==3.?.8:1.;   // about the same area each
  float g=exp2((c.w*2.-1.)*1.57*variety);W*=g;Ln*=g;
  if(top)W*=.65;   // a line, not a dab
- if(L==3&&mk==1.)W=max(W,1.2);   // laid on a thin line or a dot of the picture
+ bool thin=L==3&&mk==1.;if(thin){W=max(W,1.2);Ln*=2.;}   // laid on a line or a dot of the picture
  Ln=max(Ln,W*1.1);
- vec2 p=q.xy*res;float an=(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
+ vec2 p=q.xy*res;float an=thin?0.:(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
  float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
- for(int i=0;i<4;i++){float s=min(h,left);if(s<=0.)break;p+=d*s;left-=s;vec2 e=dirOf(textureLod(flow,p/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*curl*smoothstep(-.1,.5,dot(e,d))));}
+ for(int i=0;i<4;i++){float s=min(h,left);if(s<=0.)break;p+=d*s;left-=s;vec2 e=dirOf(textureLod(flow,p/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*(thin?0.:curl)*smoothstep(-.1,.5,dot(e,d))));}
  vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*position.y;
  ivec2 on=ivec2(clamp(q.xy,0.,.99999)*res);vec3 N=texelFetch(gNor,on,0).xyz;   // the surface it lies on
  vT=vec2(position.x*.5+.5,position.y*.5+.5);vPlane=vec4(N*rays,dot(cam-a.xyz,N))/(min(Ln,reach)*pxW*q.z);vId=texelFetch(gNear,on,0).y;   // in units of how far it may reach
  // How thick its paint is, then where its picture is on the brush texture: which column, which row, and whether it is flipped.
- float thick=mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,place=floor(r.w*4.)+4.*mk+(r.z>.5?0.:16.);
+ float thick=mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,place=floor(r.w*4.)+4.*mk+(r.z>.5?0.:16.)+(thin?32.:0.);
  float neat=L==3?.5:1.,spill=loose*neat;   // the finest brush keeps to its shape and colour
 #ifdef BY_COLOUR
  vBase=packed(b.rgb);
@@ -880,8 +899,9 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
  vBase=packed(textureLod(ldr,q.xy,max(0.,log2(widthPx*k)-2.2)).rgb);   // a drawn line is not the colour of what it lies on
 #endif
 #endif
+ vec3 seen=b.rgb;
 #ifdef LOOK
- vec3 seen=b.rgb;float light=smoothstep(.15,.8,luma(seen));
+ float light=smoothstep(.15,.8,luma(seen));
  spill+=lost*widthPx*k*1.5*(1.-smoothstep(.05,.2,distance(textureLod(ldr,q.xy,log2(max(2.,widthPx*1.2))).rgb,seen)));
  thick*=mix(1.,.3+1.1*light,body);
  b.rgb=mixed(seen,h42(vec2(b.w*631.,c.w*241.))-.5);
@@ -889,7 +909,7 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
  vA=uvec3(packUnorm2x16(q.xy*.5+.25),packHalf2x16(vec2(a.w,spill)),packHalf2x16(vec2(thick,place)));
 #ifndef CORE
  // The finest brush draws lines and dots, so its strokes keep off places of another color.
- vec4 own=vec4(0.);if(L==3&&!top){own.rgb=textureLod(ldr,q.xy,0.).rgb;own.w=max(.12,.5*distance(own.rgb,textureLod(ldr,q.xy,3.).rgb));}
+ vec4 own=vec4(0.);if(L==3&&!top){own.rgb=textureLod(ldr,q.xy,0.).rgb;if(thin)own.rgb=seen;own.w=max(.12,.5*distance(own.rgb,textureLod(ldr,q.xy,3.).rgb));}
  vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vB=uvec2(packed(col),bytes(own));
 #endif
@@ -911,16 +931,16 @@ uniform sampler2D brush,gNear,ldr;uniform vec2 res;uniform float vary;
 uniform float byColour,colourLod;flat in uint vBase;
 #endif
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
-void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.y),paint=unpackHalf2x16(vA.z);float life=now.x,spill=now.y;int place=int(paint.y);
+void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.y),paint=unpackHalf2x16(vA.z);float life=now.x,spill=now.y;int place=int(paint.y);bool thin=place>31;place&=31;
  float up=clamp(vT.y,.01,.99);if(place>15)up=1.-up;
  vec4 b=texture(brush,.25*vec2(float(place&3)+clamp(vT.x,.004,.996),float(place>>2&3)+up));float a=smoothstep(.15,.6,b.a);
  float grown=clamp(abs(life),0.,1.);if(life>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
  if(life<0.)a*=smoothstep(0.,.25,grown*1.25-b.r);                                                              // lifts off bristle by bristle
  if(a<.01)discard;
  vec2 to=middle-gl_FragCoord.xy;float D=length(to);vec2 at=(gl_FragCoord.xy+to/max(D,1.)*min(spill*(.4+1.2*b.r),D))/res;     // may spill this far past an edge
- vec2 s=texelFetch(gNear,ivec2(clamp(at,0.,.99999)*res),0).xy;if((s.y<.5)!=(vId<.5))discard;   // distance and object there
+ if(!thin){vec2 s=texelFetch(gNear,ivec2(clamp(at,0.,.99999)*res),0).xy;if((s.y<.5)!=(vId<.5))discard;   // distance and object there
  if(vId>.5){float off=abs(s.x*dot(vPlane.xyz,vec3(at*2.-1.,1.))+vPlane.w),tol=(abs(s.y-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
- a*=1.-smoothstep(.06,.12,abs(fract(s.y)-fract(vId)));if(a<.01)discard;   // stops at the rim of a glass
+ a*=1.-smoothstep(.06,.12,abs(fract(s.y)-fract(vId)));if(a<.01)discard;}   // stops at the rim of a glass. A thin line is held by its color alone
 #ifndef CORE
  vec4 own=unbytes(vB.y);if(own.w>0.){a*=1.-smoothstep(own.w,own.w*2.,distance(textureLod(ldr,gl_FragCoord.xy/res,0.).rgb,own.rgb));if(a<.01)discard;}
 #endif

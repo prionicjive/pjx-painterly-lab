@@ -19,7 +19,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 ## Known weak spots
 
 - Fast-moving limbs get ragged. The rim of bare canvas behind them is about a third of what it was.
-- Lines about a pixel wide are still patchy when they move, and colorless glass is faint. See "Harder scenes".
+- Lines about a pixel wide are thinner than in the picture and still have gaps, mostly over busy backgrounds. See "Spokes, clear glass and grass".
 - Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
 ## Stroke measurements
@@ -365,6 +365,64 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. Ballroom
 
 - Small brushes take 14% less time, and every scene and style at its usual size 4-14% less, 8% on average. How much each of the three changes gives was not measured. Not timed on the RTX 4080.
 - Halving the pixels takes 3.4 ms off a frame with small brushes. If that scales evenly, about half of the frame is per pixel, 1.9 ms is the scene itself, and the other third is mostly per stroke.
+
+## Spokes, clear glass and grass
+
+28 December 2026. The three weak spots left by "Harder scenes".
+
+- **Spokes on a turning wheel.** A spoke is about a pixel wide. The picture smooths it, but the surface data has it in some pixels and not in others, so strokes on it lost their surface and were cut off. Over grass they also took the grass's direction. A stroke laid on a line now takes its direction from the line itself, stays straight, turns only with its surface, looks one pixel around when it loses it, and is held in place by color instead of by surface. It is also longer.
+- **Clear glass.** Strokes just inside its rim are now painted lighter than what is behind, or darker where that is light. The less the rim shows in the picture, the stronger this is. It is an addition: the picture itself hardly shows these edges. Contour keeps its drawn lines instead.
+- **Grass in Contour.** Each blade got a line on both sides, which filled it. The old check for thin shapes looked for a big drop in distance further in, and missed blades with others close behind. Now any drop further in that a flat or rounded surface would not have means no line.
+
+Garden and Glass, 800 x 450. "Shown" is the share of spoke pixels where the paint is at least 30% of the way from what is behind the spoke to its color, over three moments as the wheels turn.
+
+| | Before | After |
+|---|---|---|
+| Spokes shown, Dabs | 47% | 80% |
+| Spokes shown, Contour | 39% | 76% |
+| Ink in a patch of long grass, Contour, one still | 33% | 10% |
+| Ink in the whole picture, Contour: Ballroom / Knight / Tabletop | 9.9 / 4.1 / 27.5% | 9.4 / 3.9 / 26.9% |
+
+Same tool as above, 480 x 270, Dabs, scene and camera moving.
+
+| Scene | Bare canvas, before / after | Layers, before / after | Follows, before / after | Slide, before / after | Usual slip, before / after |
+|---|---|---|---|---|---|
+| Ballroom | 0.4 / 0.3% | 17.3 / 17.4 | 0.50 / 0.50 | 0.02 / 0.01 | 1.8 / 1.6° |
+| Valley | 0.2 / 0.2% | 18.4 / 18.5 | 0.54 / 0.53 | 0.01 / 0.01 | 2.3 / 2.1° |
+| Garden | 1.1 / 0.9% | 13.3 / 13.4 | 0.44 / 0.43 | 0.01 / 0.02 | 0.7 / 0.7° |
+| Glass | 0.1 / 0.1% | 16.5 / 16.5 | 0.52 / 0.52 | 0.02 / 0.02 | 2.8 / 3.1° |
+
+- A first version of the grass check compared distances without allowing for slope. It removed the horizon line behind the knight, where the ground is seen at a flat angle.
+- The daisies in Tabletop now show some of their yellow in Contour, for the same reason as the grass.
+- Glass was looked at in all styles but Contour. Its rims are weakest in Blocks, whose strokes are large, and over the checked cloth.
+- A bare picture has no glass or distances to read, so only the spokes part applies there.
+- The added work is mostly for strokes on thin lines, for strokes on glass, and one more surface read for each possible outline.
+
+Frame time on the M5 laptop at 1718 x 1222, one run. "Before" is the run in "Cheaper small brushes", so it is not back to back. Ballroom and Dabs unless noted. Not timed on the RTX 4080.
+
+| Whole frame, ms (frames a second) | Before | After |
+|---|---|---|
+| Size 0.6 | 14.0 (72) | 14.4 (70) |
+| Size 1 | 10.2 (98) | 10.4 (96) |
+| Swirl | 13.5 (74) | 13.9 (72) |
+| Sunlit | 9.6 (104) | 10.0 (100) |
+| Blocks | 7.7 (130) | 7.9 (126) |
+| Contour | 13.5 (74) | 13.6 (73) |
+| Lamplit | 10.9 (92) | 11.3 (89) |
+| Tabletop | 9.5 (105) | 9.6 (104) |
+| Valley | 9.1 (110) | 9.6 (104) |
+| Garden | 10.7 (93) | 11.1 (90) |
+| Glass | 10.9 (92) | 11.3 (88) |
+| Campfire | 9.9 (101) | 9.9 (101) |
+| Studio | 9.7 (104) | 9.9 (101) |
+| Portrait | 8.1 (123) | 8.2 (122) |
+| Knight | 8.9 (113) | 9.0 (112) |
+| Flowers | 9.5 (106) | 9.8 (102) |
+| Chess | 12.1 (83) | 12.3 (81) |
+| Tokyo | 11.0 (91) | 11.2 (89) |
+| Lantern | 7.6 (131) | 7.7 (130) |
+
+- Frames took 2% longer on average, and at most 5% (Valley). With runs at different times, part of that may be chance. Everything timed at its usual settings passes 60 fps.
 
 ## Ideas, not yet tried
 
