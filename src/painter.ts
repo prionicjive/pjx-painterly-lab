@@ -474,7 +474,7 @@ vec2 front(vec2 uv){vec2 to=uv;float most=1e9;for(int i=0;i<9;i++){vec2 u=uv+(ve
 float inked;   // set by pick(): how much of the colour is ink
 vec3 pick(vec2 uv,int L,bool mark){inked=0.;vec3 c=textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;if(mark)return c;
  if(line>0.&&L>1){inked=line*outline(uv);c=mix(c,ink*(.7+.6*luma(c)),inked);}
- else if(L>1){S s=surf(uv);if(s.clear>.3)c=clamp(c+rim(uv,s),0.,1.);}
+ else if(L>1&&texelFetch(gNor,ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gNor,0))),0).w>.3)c=clamp(c+rim(uv,surf(uv)),0.,1.);
  return c;}
 // Shape and size of a new stroke, kept for life. Whole part: 0 round, 1 flat, 2 dragged dry, 3 smeared thick; lights get
 // thick paint, darks thin. The rest: its size, 0 to 1. Both even out where the picture has detail.
@@ -732,8 +732,13 @@ function makeStrokes() {
     pxW: 1,
     res: new V2(),
   };
-  const pts = new THREE.InstancedBufferGeometry(); // one point per stroke; `resizePool` sets how many
-  pts.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+  // Each instance is a whole row of the pool, because GPUs waste much of their time on instances of only a few corners.
+  // `resizePool` sets how many rows.
+  const pts = new THREE.InstancedBufferGeometry(); // one point per stroke; x is its place in the row
+  pts.setAttribute(
+    'position',
+    new THREE.BufferAttribute(new Float32Array(N * 3).map((_, i) => (i % 3 ? 0 : i / 3)), 3),
+  );
   const [sCount, mCount] = mk(
     pts,
     HEAD +
@@ -741,7 +746,7 @@ function makeStrokes() {
       CELL +
       LAYER +
       `in vec3 position;uniform sampler2D s0,gNear;
-void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFetch(s0,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);gl_PointSize=1.;
+void main(){ivec2 ij=ivec2(int(position.x),gl_InstanceID);vec4 a=texelFetch(s0,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);gl_PointSize=1.;
  if(a.w<=0.||q.z<=0.||any(lessThan(q.xy,vec2(0.)))||any(greaterThanEqual(q.xy,vec2(1.)))){gl_Position=vec4(9.,9.,9.,1.);return;}
  // Paint that something has just passed in front of does not fill the place for what is there now. Most
  // strokes are not covered, and one small read shows that. The rest is only worked out for the others.
@@ -771,23 +776,25 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
   );
 
   // Ribbons that bend along the flow, one per brush (z), each holding a version for every entry in `SEGMENTS`. `bend`
-  // picks one, because a short stroke cannot show a finer bend.
+  // picks one, because a short stroke cannot show a finer bend. Each version holds a row of strokes; z is also 8 times the
+  // place in the row.
   const pos: number[] = [],
     idx: number[] = [];
-  for (const seg of SEGMENTS) {
-    const at = pos.length / 3;
-    for (let i = 0; i <= seg; i++) for (const y of [-1, 1]) pos.push((i / seg) * 2 - 1, y, 0);
-    for (let i = 0; i < seg; i++) {
-      const a = at + i * 2;
-      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  for (const seg of SEGMENTS)
+    for (let n = 0; n < N; n++) {
+      const at = pos.length / 3;
+      for (let i = 0; i <= seg; i++) for (const y of [-1, 1]) pos.push((i / seg) * 2 - 1, y, n * 8);
+      for (let i = 0; i < seg; i++) {
+        const a = at + i * 2;
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
     }
-  }
   // The last two hold the outlines, which only the finer brushes draw. Their z is 4 more than their brush's.
   const ribbons = [0, 1, 2, 3, 6, 7].map((layer) => {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute(
       'position',
-      new THREE.BufferAttribute(new Float32Array(pos.map((x, i) => (i % 3 < 2 ? x : layer))), 3),
+      new THREE.BufferAttribute(new Float32Array(pos.map((x, i) => (i % 3 < 2 ? x : x + layer))), 3),
     );
     g.setIndex(idx);
     return g;
@@ -822,12 +829,12 @@ vec3 mixed(vec3 c,vec4 r){float y=luma(c),Y=max(0.,lift+(1.-lift)*y),v=Y*5.+.25+
  return clamp(Y+k,0.,1.);}
 #endif
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
-void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID;
+void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID*${N}+(z8>>3);
 #ifdef CORE
  n=rows[L]*${N}-1-first-n;   // topmost first
 #endif
  n+=first;ivec2 ij=ivec2(n%${N},n/${N});vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
- vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);bool top=position.z>3.5;if((b.w>=1.)!=top)return;b.w=fract(b.w);   // outlines go on last
+ vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);bool top=(z8&4)>0;if((b.w>=1.)!=top)return;b.w=fract(b.w);   // outlines go on last
  vec3 q=proj(a.xyz);if(q.z<=0.)return;
  vec4 T=VP*vec4(c.xyz,0.);vec2 t=(T.xy-(q.xy*2.-1.)*T.w)*res;t=dot(t,t)>1e-12?normalize(t):vec2(1.,0.);   // its direction, as seen from here
  float k=SIZES[L];float mk=floor(c.w*4.);c.w=fract(c.w*4.);vec4 r=h42(vec2(b.w*913.,c.w*719.));
@@ -839,11 +846,12 @@ void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceI
  bool thin=L==3&&mk==1.;if(thin){W=max(W,1.2);Ln*=2.;}   // laid on a line or a dot of the picture
  Ln=max(Ln,W*1.1);
  vec2 p=q.xy*res;float an=thin?0.:(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
- float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
+ vec2 at=position.xy*(thin?1.:.94);   // the brush texture is clear beyond this
+ float sg=sign(at.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(at.x)*Ln,h=Ln*.25;
  for(int i=0;i<4;i++){float s=min(h,left);if(s<=0.)break;p+=d*s;left-=s;vec2 e=dirOf(textureLod(flow,p/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*(thin?0.:curl)*smoothstep(-.1,.5,dot(e,d))));}
- vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*position.y;
+ vec2 f=sg<0.?-d:d;p+=vec2(-f.y,f.x)*W*at.y;
  ivec2 on=ivec2(clamp(q.xy,0.,.99999)*res);vec3 N=texelFetch(gNor,on,0).xyz;   // the surface it lies on
- vT=vec2(position.x*.5+.5,position.y*.5+.5);vPlane=vec4(N*rays,dot(cam-a.xyz,N))/(min(Ln,reach)*pxW*q.z);vId=texelFetch(gNear,on,0).y;   // in units of how far it may reach
+ vT=at*.5+.5;vPlane=vec4(N*rays,dot(cam-a.xyz,N))/(min(Ln,reach)*pxW*q.z);vId=texelFetch(gNear,on,0).y;   // in units of how far it may reach
  // How thick its paint is, then where its picture is on the brush texture: which column, which row, and whether it is flipped.
  float thick=mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,place=floor(r.w*4.)+4.*mk+(r.z>.5?0.:16.)+(thin?32.:0.);
  float neat=L==3?.5:1.,spill=loose*neat;   // the finest brush keeps to its shape and colour
@@ -888,7 +896,7 @@ uniform float byColour,colourLod;flat in uint vBase;
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
 void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.y),paint=unpackHalf2x16(vA.z);float life=now.x,spill=now.y;int place=int(paint.y);bool thin=place>31;place&=31;
  float up=clamp(vT.y,.01,.99);if(place>15)up=1.-up;
- vec4 b=texture(brush,.25*vec2(float(place&3)+clamp(vT.x,.004,.996),float(place>>2&3)+up));float a=smoothstep(.15,.6,b.a);
+ vec4 b=texture(brush,.25*vec2(float(place&3)+clamp(vT.x,.004,.996),float(place>>2&3)+up),-.25);float a=smoothstep(.15,.6,b.a);
  float grown=clamp(abs(life),0.,1.);if(life>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
  if(life<0.)a*=smoothstep(0.,.25,grown*1.25-b.r);                                                              // lifts off bristle by bristle
  if(a<.01)discard;
@@ -1082,8 +1090,9 @@ export class Painter {
     this.qs.add(this.quad);
     const f = this.f;
     this.count = new THREE.WebGLRenderTarget(2048, 512, f(THREE.HalfFloatType));
+    // Each brush gets twice as many pixels along as across, about the shape of a stroke, so that the GPU needs fewer reads.
     this.brush = new THREE.WebGLRenderTarget(
-      1024,
+      2048,
       1024,
       f(THREE.UnsignedByteType, {
         minFilter: THREE.LinearMipmapLinearFilter,
@@ -1211,17 +1220,17 @@ export class Painter {
     }
     this.rows = rows;
     const points = this.sCount.children[0] as THREE.Points<THREE.InstancedBufferGeometry>;
-    points.geometry.instanceCount = N * total;
-    this.ribbons.forEach((g, i) => (g.instanceCount = N * size[i < 4 ? i : i - 2]));
+    points.geometry.instanceCount = total;
+    this.ribbons.forEach((g, i) => (g.instanceCount = size[i < 4 ? i : i - 2]));
   }
 
   /** Bend each brush in as many pieces as its usual length can show. `length` is the broadest brush's, in 800ths of the height. */
   private bend(length: number): void {
     this.ribbons.forEach((g, i) => {
       const px = (length * SIZES[i < 4 ? i : i - 2]) / SIZES[0],
-        k = px > 45 ? 0 : px > 15 ? 1 : px > 12 ? 2 : 3,
+        k = px > 45 ? 0 : px > 24 ? 1 : px > 12 ? 2 : 3,
         before = SEGMENTS.slice(0, k).reduce((a, b) => a + b, 0);
-      g.setDrawRange(before * 6, SEGMENTS[k] * 6);
+      g.setDrawRange(before * 6 * N, SEGMENTS[k] * 6 * N);
     });
   }
 
