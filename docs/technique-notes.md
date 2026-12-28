@@ -490,8 +490,21 @@ Ballroom and Valley in Dabs, 480 x 270, `tools/capture.mjs`, scene and camera mo
 
 - Changing level with everything still, at 480 x 270, left no canvas bare (0.0%). The first frame after a change differs by 4.5-4.8 levels of 255 on average, mostly in sharpness, and later ones by 2 or less.
 - What the lowest level loses: outlines of objects get jagged, a wire fence in Garden mostly disappears, and the rim behind fast figures is wider. Faces hold up.
-- **No frame times yet.** The saving at each level has not been measured on any GPU, and nothing has been tried on a real phone. From the M5 timings above, a guess is 17% less time at level 4, 36% at 3, 51% at 2 and 62% at 1. `tools/quality.mjs` uses that guess to run the automatic setting against made-up devices. The speed test on the lab page now times each level.
+- `tools/quality.mjs` runs the automatic setting against made-up devices, with costs guessed from the M5 timings above: 17% less time at level 4, 36% at 3, 51% at 2 and 62% at 1. The timings below bear the guess out, within 3 points.
 - In those made-up runs it settles within 2-10 s in most cases. Where a device sits between two levels, it tries the better one about six times in five minutes, for 1-3 s each.
+
+Frame time on the M5 laptop, Ballroom in Dabs at 1718 x 1222, one run, with all of the overnight work of 28 December merged. "Less time" is against the average of the two runs at full quality, 11.3 ms.
+
+| Level | ms (frames a second) | Less time |
+|---|---|---|
+| 5, at the start and end of the run | 11.0 (91), 11.5 (87) | |
+| 4 | 9.5 (105) | 16% |
+| 3 | 7.0 (142) | 38% |
+| 2 | 5.3 (190) | 53% |
+| 1 | 3.9 (257) | 65% |
+
+- Not tried on a real phone, where the scene, pixels and strokes may weigh differently.
+- In the same run, Dabs at size 0.6 took 17.2 ms (58 fps), just short of 60. Auto only steps in below about 52 fps, so it leaves that alone.
 
 ## In other projects
 

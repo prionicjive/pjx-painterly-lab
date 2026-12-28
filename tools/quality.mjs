@@ -13,7 +13,7 @@ registerHooks({
 });
 const { AutoQuality, LEVELS } = await import('../src/quality.ts');
 
-// Share of a full-quality frame that each level costs. A guess from timings on an M5 laptop: about a tenth of a frame is
+// Share of a full-quality frame that each level costs. Within 3 points of an M5 laptop's timings: about a tenth of a frame is
 // the scene itself, 55% goes with the pixels and the rest with the number of strokes.
 const COST = LEVELS.map((q) => 0.1 + 0.55 * q.pixels + (0.35 * q.coverage) / q.broader ** 2);
 console.log('assumed cost by level:', COST.map((c) => c.toFixed(2)).join(' '));
