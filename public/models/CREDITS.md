@@ -1,8 +1,8 @@
 # Model credits
 
-These models are by other people and keep their own licences. The licence of this repository does not cover them.
+These models are by other people and keep their own licenses. The license of this repository does not cover them.
 
-| File | Work | By | Licence | Taken from |
+| File | Work | By | License | Taken from |
 |---|---|---|---|---|
 | `portrait.glb` | "Infinite, 3D Head Scan" | Lee Perry-Smith, www.triplegangers.com | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | [three.js examples](https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf/LeePerrySmith) |
 | `knight.glb` | Knight, from KayKit Adventurers Character Pack 1.0 | Kay Lousberg, www.kaylousberg.com | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | [KayKit](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) |
@@ -15,7 +15,7 @@ These models are by other people and keep their own licences. The licence of thi
 
 All six were compressed with [glTF Transform](https://gltf-transform.dev) 4.5: `gltf-transform optimize in.glb out.glb --compress meshopt --texture-compress webp --texture-size 1024 --simplify false`. Beyond that:
 
-- Portrait: the colour and surface-direction pictures were packed into the file, and the texture coordinates flipped to match.
+- Portrait: the color and surface-direction pictures were packed into the file, and the texture coordinates flipped to match.
 - Knight: only four of the 76 animations were kept, and the spare weapons and shields were removed.
 - Chess: pictures are 512 pixels wide, and the shapes were simplified from 574,000 to 185,000 triangles.
 - Tokyo: Draco compression was replaced with meshopt.

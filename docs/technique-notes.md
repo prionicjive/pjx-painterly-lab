@@ -248,6 +248,25 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 - Outlines on moving figures are fuller, because strokes now take the ink colour about three times faster and lines on small shapes are slightly thicker. They still break in places.
 - Frame time on the M5 laptop, one run, against the run in "Skipping buried paint" about an hour and a half earlier: Dabs at size 1 took 2% longer in the three scenes (Ballroom 10.0 against 9.8 ms), Swirl 7% (13.3 against 12.4) and Dabs at size 0.6 11% (15.0 against 13.5). The runs were not back to back, so how much of this is the change is not known. A likely cause with small brushes is the extra places that each empty slot tries. Everything still passes 60 fps.
 
+## Outlines that hold in motion
+
+28 December 2026, Contour, 800 x 450, camera still, 30 steps a second. Share of the true outline, 3 pixels wide, that carries ink.
+
+| | Before | After |
+|---|---|---|
+| Dancers | 59% | 78% |
+| Walking knight | 66% | 96% |
+| Still things in Ballroom | 81% | 94% |
+
+- Most gaps came from other fine strokes landing on top of the ink. Outline strokes are now painted last.
+- The rest were at edges where a turning shape brings new surface into view. Empty fine slots now also look for outline that has no ink yet.
+- Dark figures score lower because ink is not added where the paint is already about as dark. Those gaps hardly show.
+- With nothing on top, lines came out too thick and filled the dancers' arms. They are now about two thirds as wide.
+- Ink that loses its surface now goes at once. When it faded like other paint, the knight's swinging sword left dark specks on the sky.
+- Lines are left off hairline cracks, such as the gaps between floor tiles, and where a shape is only a few strokes thick. The tiny daisies in Tabletop still fill mostly with ink.
+- Layers, stroke counts, slide, follows and slip did not change. Dabs and Blocks are identical, pixel for pixel.
+- Frame time on the M5 laptop, Ballroom at 1718 x 1222, one run each: Contour went from 11.9 ms (84 fps) to 12.9 (78), about 8%, because it works out its fine strokes twice and searches more. The other styles in Ballroom stayed within about 1%. Not timed on the RTX 4080.
+
 ## Ideas, not yet tried
 
 - Broader strokes with distance, so the background gives way to the subject.

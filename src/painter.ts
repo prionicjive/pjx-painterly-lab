@@ -459,10 +459,14 @@ float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w);S s=surf(uv)
  for(int i=0;i<4;i++){float t=float(i)*.7854;vec2 d=vec2(cos(t),sin(t))*r/res;
   if(byColour>0.){for(float k=-1.;k<2.;k+=2.){vec3 o=textureLod(ldr,uv+d*k,1.).rgb;e=max(e,smoothstep(.2,.4,distance(o,c))*step(luma(c),luma(o)));}continue;}
   S a=surf(uv+d),b=surf(uv-d);float ka=a.id<.5?0.:w/dot(z,vec4(a.P,1.)),kb=b.id<.5?0.:w/dot(z,vec4(b.P,1.));
-  e=max(e,smoothstep(.02,.07,2.-ka-kb)*smoothstep(.9,.97,max(ka,kb)));}   // not where both sides fall away: a stem would be all line
+  float near=max(ka,kb),dip=smoothstep(.02,.07,2.-ka-kb)*smoothstep(.9,.97,near);   // not where both sides fall away: a stem would be all line
+  // Look further out too, so that a mere crack gets no line, and further in, so that a petal is not all line.
+  if(dip>e){vec2 o=ka<kb?d:-d;S f=surf(uv+o*1.5),g=surf(uv-o*4.);float kf=f.id<.5?0.:w/dot(z,vec4(f.P,1.)),kg=g.id<.5?0.:w/dot(z,vec4(g.P,1.));
+   e=max(e,min(dip,smoothstep(.02,.07,2.-kf-near))*smoothstep(.85,.95,kg));}}
  return e;}
-vec3 pick(vec2 uv,int L){vec3 c=textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;
- if(line>0.&&L>1)c=mix(c,ink*(.7+.6*luma(c)),line*outline(uv));return c;}
+float inked;   // set by pick(): how much of the colour is ink
+vec3 pick(vec2 uv,int L){inked=0.;vec3 c=textureLod(ldr,uv,max(0.,log2(widthPx*SIZES[L])-2.2)).rgb;
+ if(line>0.&&L>1){inked=line*outline(uv);c=mix(c,ink*(.7+.6*luma(c)),inked);}return c;}
 // Shape and size of a new stroke, kept for life. Whole part: 0 round, 1 flat, 2 dragged dry, 3 smeared thick; lights get
 // thick paint, darks thin. The rest: its size, 0 to 1. Both even out where the picture has detail.
 float make(vec2 uv,vec3 c,int L,vec2 x){float calm=L==3?0.:1.-smoothstep(.9,2.2,textureLod(flow,uv,0.).w),light=smoothstep(.35,.8,luma(c));
@@ -482,9 +486,9 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
    vec3 r=proj(P);q=r.xy;if(r.z<=0.)q=vec2(-9.);}
   if(any(lessThan(q,vec2(-.03)))||any(greaterThan(q,vec2(1.03))))life=0.;
   else if(life<0.)life=min(0.,life+dt*3.);
-  else{life=ok?min(1.,life+dt*(since<2.5?3.:9.)):life-dt*7.;if(life<=0.)life=0.;
+  else{life=ok?min(1.,life+dt*(since<2.5?3.:9.)):life-dt*(b.w<1.?7.:60.);if(life<=0.)life=0.;   // ink that has lost its edge would show as a speck
    vec2 qc=clamp(q,0.,1.);
-   if(ok){vec3 t=pick(qc,L);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
+   if(ok){vec3 t=pick(qc,L);b.w=fract(b.w)+step(.35,inked);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
   vec3 T=c.xyz-now.N*dot(c.xyz,now.N);T=normalize(T+1e-6);T=T*cos(now.spin)+cross(now.N,T)*sin(now.spin);   // turn with the surface
   vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;c.xyz=normalize(mix(T,F,1.-exp(-dt))+1e-6);   // and settle slowly into the flow
   float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);
@@ -498,9 +502,12 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
    // The count alone misses a strip that a moving shape has just uncovered, because the shape's own strokes fill the cell. So
    // also look for canvas left bare in the last frame.
-   if(since>2.5)for(int i=0;i<12&&need<1.;i++){vec2 u=rnd4(ij,frame,i+10).xy;if(textureLod(painted,u,0.).a>.5)continue;
-  float T=want(u,L);if(T>.4&&texelFetch(cnt,cellTexel(u,L),0).r<T*1.6){need=1.;best=u;begin=.5;}}   // half laid already, to close the gap at once
-   if(need>.12){S s=surf(best);a=vec4(s.P,begin);b=vec4(pick(best,L),rnd.x);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25);}}
+   // Nor does it see an outline without ink, as where a turning shape brings a new part of its surface to its edge.
+   if(since>2.5)for(int i=0;i<12&&need<1.;i++){vec2 u=rnd4(ij,frame,i+10).xy;vec4 p=textureLod(painted,u,0.);
+  bool bare=p.a<=.5,plain=line>0.&&L>1&&luma(p.rgb)>luma(ink)+.2;if(!bare&&!plain)continue;
+  float T=want(u,L);if(T<=.4||texelFetch(cnt,cellTexel(u,L),0).r>=T*1.6)continue;
+  if(bare||line*outline(u)>.5){need=1.;best=u;begin=.5;}}   // half laid already, to close the gap at once
+   if(need>.12){S s=surf(best);a=vec4(s.P,begin);b.rgb=pick(best,L);b.w=min(rnd.x,.9999999)+step(.35,inked);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25);}}
  }
  o0=a;o1=b;o2=c;}`,
     {
@@ -702,7 +709,8 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
       idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
     }
   }
-  const ribbons = SIZES.map((_, layer) => {
+  // The last two hold the outlines, which only the finer brushes draw. Their z is 4 more than their brush's.
+  const ribbons = [0, 1, 2, 3, 6, 7].map((layer) => {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos.map((x, i) => (i % 3 < 2 ? x : layer))), 3));
     g.setIndex(idx);
@@ -730,18 +738,20 @@ vec3 mixed(vec3 c,vec4 r){float y=luma(c),Y=max(0.,lift+(1.-lift)*y),v=Y*5.+.25+
  return clamp(Y+k,0.,1.);}
 #endif
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
-void main(){int L=int(position.z),first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID;
+void main(){int L=int(position.z)&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID;
 #ifdef CORE
  n=rows[L]*${N}-1-first-n;   // topmost first
 #endif
  n+=first;ivec2 ij=ivec2(n%${N},n/${N});vec4 a=texelFetch(s0,ij,0);gl_Position=vec4(9.,9.,9.,1.);if(a.w==0.)return;
- vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);vec3 q=proj(a.xyz);if(q.z<=0.)return;
+ vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);bool top=position.z>3.5;if((b.w>=1.)!=top)return;b.w=fract(b.w);   // outlines go on last
+ vec3 q=proj(a.xyz);if(q.z<=0.)return;
  vec4 T=VP*vec4(c.xyz,0.);vec2 t=(T.xy-(q.xy*2.-1.)*T.w)*res;t=dot(t,t)>1e-12?normalize(t):vec2(1.,0.);   // its direction, as seen from here
  float k=SIZES[L];float mk=floor(c.w*4.);c.w=fract(c.w*4.);vec4 r=h42(vec2(b.w*913.,c.w*719.));
  float W=widthPx*k*(.75+.5*r.x)*.5,Ln=lengthPx*k*(.7+.6*r.y)*.5;
  float reach=max(Ln,W*1.1);   // how far off its surface it may paint: not further for a big stroke, or it spills onto what lies close by
  W*=mk==1.?1.25:mk==2.?.8:mk==3.?1.3:1.;Ln*=mk==1.?.75:mk==2.?1.35:mk==3.?.8:1.;   // about the same area each
  float g=exp2((c.w*2.-1.)*1.57*variety);W*=g;Ln*=g;
+ if(top)W*=.65;   // a line, not a dab
  Ln=max(Ln,W*1.1);
  vec2 p=q.xy*res;float an=(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
  float sg=sign(position.x);vec2 d=t*(sg==0.?1.:sg);float left=abs(position.x)*Ln,h=Ln*.25;
@@ -771,7 +781,7 @@ void main(){int L=int(position.z),first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID;
 #ifndef CORE
  order+=.5;
 #endif
- gl_Position=vec4(p/res*2.-1.,1.-2.*order/float(rows.w*${N}+2),1.);}`,
+ gl_Position=vec4(p/res*2.-1.,top?-1.:1.-2.*order/float(rows.w*${N}+2),1.);}`,
     `precision highp float;precision highp int;precision highp sampler2D;
 in vec2 vT;flat in vec3 vC;flat in vec4 vR,vPlane;flat in float vId,vLife,vHalf,vLoose;flat in vec2 vPx;uniform sampler2D brush,gNear;uniform vec2 res;uniform float vary;
 #ifdef BY_COLOUR
@@ -848,8 +858,8 @@ void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*c
     colorWrite: false,
   });
   sStroke.clear();
-  const add = (layer: number, mat: THREE.Material, order: number) => {
-    const o = new THREE.Mesh(ribbons[layer], mat);
+  const add = (ribbon: number, mat: THREE.Material, order: number) => {
+    const o = new THREE.Mesh(ribbons[ribbon], mat);
     o.frustumCulled = false;
     o.renderOrder = order;
     sStroke.add(o);
@@ -857,7 +867,8 @@ void main(){vec4 b=texture(brush,vec2(vR.y+.25*clamp(vT.x,.004,.996),vR.z+vR.w*c
   };
   const cores = SIZES.map((_, layer) => add(layer, mCore, -1 - layer)); // topmost first, so they hide each other too
   SIZES.forEach((_, layer) => add(layer, mStroke, layer));
-  return { sCount, mCount, sStroke, mStroke, mCore, ribbons, cores };
+  const lines = [4, 5].map((ribbon) => add(ribbon, mStroke, ribbon));
+  return { sCount, mCount, sStroke, mStroke, mCore, ribbons, cores, lines };
 }
 
 export class Painter {
@@ -923,6 +934,7 @@ export class Painter {
   private readonly mCore: THREE.RawShaderMaterial;
   private readonly ribbons: THREE.InstancedBufferGeometry[];
   private readonly cores: THREE.Mesh[];
+  private readonly lines: THREE.Mesh[];
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.r = renderer;
@@ -959,6 +971,7 @@ export class Painter {
       mCore: this.mCore,
       ribbons: this.ribbons,
       cores: this.cores,
+      lines: this.lines,
     } = makeStrokes());
     this.resizePool(SIZES.map(() => 1));
     this.setSize(1280, 720);
@@ -1024,13 +1037,13 @@ export class Painter {
     this.rows = rows;
     const points = this.sCount.children[0] as THREE.Points<THREE.InstancedBufferGeometry>;
     points.geometry.instanceCount = N * total;
-    this.ribbons.forEach((g, i) => (g.instanceCount = N * size[i]));
+    this.ribbons.forEach((g, i) => (g.instanceCount = N * size[i < 4 ? i : i - 2]));
   }
 
   /** Bend each brush in as many pieces as its usual length can show. `length` is the broadest brush's, in 800ths of the height. */
   private bend(length: number): void {
     this.ribbons.forEach((g, i) => {
-      const px = (length * SIZES[i]) / SIZES[0],
+      const px = (length * SIZES[i < 4 ? i : i - 2]) / SIZES[0],
         k = px > 45 ? 0 : px > 15 ? 1 : 2,
         before = SEGMENTS.slice(0, k).reduce((a, b) => a + b, 0);
       g.setDrawRange(before * 6, SEGMENTS[k] * 6);
@@ -1374,6 +1387,7 @@ export class Painter {
       this.mStroke.needsUpdate = this.mCore.needsUpdate = true;
     }
     this.bend((lengthPx * SIZES[0]) / unit);
+    for (const o of this.lines) o.visible = p.line > 0;
     this.cores.forEach((o, layer) => (o.visible = layer < this.skipHidden));
     // A pixel's place is the eye plus its distance times (across, up, 1) through this matrix.
     const back = frame.viewProjection.clone().invert(),
