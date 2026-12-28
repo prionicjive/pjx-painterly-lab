@@ -59,7 +59,7 @@ Each step, a stroke:
 3. Turns with its surface: its direction is laid flat on the new normal, then turned by the spin, which is how far the surface rotated about its normal since the last frame. The surface pass gets the spin from how motion varies across each triangle, so it works for rigid and skinned meshes with no extra memory.
 4. Eases its colour towards what is now under it, and its direction slowly (over about 1 s) towards the flow.
 
-An empty slot tries four random places and starts a stroke at the one that is thinnest.
+An empty slot tries four random places and starts a stroke at the one that is thinnest. It also tries twelve for canvas left bare in the last frame, read from the alpha of `paint`, because the count misses strips narrower than a cell. Those strokes start half laid.
 
 A new stroke also gets a shape (round, flat, dragged or smeared: the four rows of the `mBrush` texture) and a size, from `make` in `mUpdate`, and keeps both for life. `variety` sets how far they differ. Both even out as `flow.w` goes from 0.9 to 2.2, so shapes with detail are painted as before.
 

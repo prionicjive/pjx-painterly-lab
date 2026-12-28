@@ -18,7 +18,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 ## Known weak spots
 
-- Fast-moving limbs get ragged, and leave a rim of bare canvas behind them.
+- Fast-moving limbs get ragged. The rim of bare canvas behind them is about a third of what it was.
 - Lines thinner than the finest brush break into dashes, and things seen through glass break up.
 - Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
@@ -224,7 +224,7 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 | Lamplit, Ballroom | 0.1% | 66,000 | 22.9 | 0.59 | 0.11 | 1.8° |
 | Lamplit, Valley | 0.1% | 70,000 | 24.8 | 0.60 | 0.01 | 2.4° |
 
-- Dabs and Swirl are identical to before, pixel for pixel.
+- Adding them left Dabs and Swirl identical, pixel for pixel.
 - Broken colour at full strength reads as confetti and hides the form. A bit under half is enough.
 - Stepped values need little randomness between strokes. With more, dark areas turned into a chequer of black and grey.
 - Outlines swallowed flower stems and petals until they were made finer on small shapes and left off where both sides fall away.
@@ -232,6 +232,21 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 - The bare rim behind fast figures shows more where the canvas colour is strong, as in Blocks.
 - They also work from a finished picture alone, with coverage as good. Contour then gets fewer and thinner lines, only where the colour changes strongly.
 - Not timed on a real GPU yet. The speed test includes all four. Contour has the most paint per pixel, so it should be the slowest.
+
+## Filling what a moving shape uncovers
+
+28 December 2026, Ballroom, 640 x 360, camera still, 30 steps a second. Share of bare canvas where the object seen changed within the last 0.2 s.
+
+| | Before | After |
+|---|---|---|
+| Dabs | 2.3% | 0.7% |
+| Blocks | 2.6% | 0.9% |
+| Contour | 0.5% | 0.2% |
+
+- The rim behind a moving figure came from counting strokes by screen cell: the figure's own strokes fill the cell, so the strip beside it looked full. Empty slots now also try 12 random places for canvas left bare in the last frame, and those strokes start half laid.
+- Layers, stroke counts, slide, follows and slip did not change (Dabs in Ballroom and Valley, Blocks and Contour in Ballroom).
+- Outlines on moving figures are fuller, because strokes now take the ink colour about three times faster and lines on small shapes are slightly thicker. They still break in places.
+- Not timed on a real GPU. Only empty slots do the extra work, so the cost should be small.
 
 ## Ideas, not yet tried
 

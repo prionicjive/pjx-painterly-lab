@@ -447,14 +447,14 @@ void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textureLod(t
     SURF +
       CELL +
       LAYER +
-      `uniform sampler2D s0,s1,s2,ldr,flow,cnt;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform vec3 right,up,ink;
+      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform vec3 right,up,ink;
 // The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
 vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;float t=.5*atan(d.y,d.x);vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
 float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);return 4.*coverage*k;}
 // How surely this is just inside an outline. Across a flat surface 1/distance changes evenly, so a dip on either side means
 // that something further away begins there. A bare picture has no distances: there, take the darker side of a colour edge.
-float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w);S s=surf(uv);float e=0.,r=linePx*(1.-.6*smoothstep(1.8,2.8,textureLod(flow,uv,0.).w));if(s.id<.5)return 0.;   // finer on small shapes
+float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w);S s=surf(uv);float e=0.,r=linePx*(1.-.45*smoothstep(1.8,2.8,textureLod(flow,uv,0.).w));if(s.id<.5)return 0.;   // finer on small shapes
  vec3 c=byColour>0.?textureLod(ldr,uv,1.).rgb:vec3(0.);float w=dot(z,vec4(s.P,1.));
  for(int i=0;i<4;i++){float t=float(i)*.7854;vec2 d=vec2(cos(t),sin(t))*r/res;
   if(byColour>0.){for(float k=-1.;k<2.;k+=2.){vec3 o=textureLod(ldr,uv+d*k,1.).rgb;e=max(e,smoothstep(.2,.4,distance(o,c))*step(luma(c),luma(o)));}continue;}
@@ -484,7 +484,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   else if(life<0.)life=min(0.,life+dt*3.);
   else{life=ok?min(1.,life+dt*(since<2.5?3.:9.)):life-dt*7.;if(life<=0.)life=0.;
    vec2 qc=clamp(q,0.,1.);
-   if(ok){vec3 t=pick(qc,L);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+22.*distance(b.rgb,t))));
+   if(ok){vec3 t=pick(qc,L);b.rgb=mix(b.rgb,t,1.-exp(-dt*(2.5+(L>1?22.+60.*line:22.)*distance(b.rgb,t))));
   vec3 T=c.xyz-now.N*dot(c.xyz,now.N);T=normalize(T+1e-6);T=T*cos(now.spin)+cross(now.N,T)*sin(now.spin);   // turn with the surface
   vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;c.xyz=normalize(mix(T,F,1.-exp(-dt))+1e-6);   // and settle slowly into the flow
   float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);
@@ -493,10 +493,14 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   a=vec4(P,life);
  }else{a=vec4(0.);
   float start=float(L)*.48;
-  if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.;
+  if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.,begin=.01;
    for(int i=0;i<4;i++){vec2 u=rnd4(ij,frame,i+1).xy;float T=want(u,L),n=texelFetch(cnt,cellTexel(u,L),0).r;
   float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
-   if(need>.12){S s=surf(best);a=vec4(s.P,.01);b=vec4(pick(best,L),rnd.x);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25);}}
+   // The count alone misses a strip that a moving shape has just uncovered, because the shape's own strokes fill the cell. So
+   // also look for canvas left bare in the last frame.
+   if(since>2.5)for(int i=0;i<12&&need<1.;i++){vec2 u=rnd4(ij,frame,i+10).xy;if(textureLod(painted,u,0.).a>.5)continue;
+  float T=want(u,L);if(T>.4&&texelFetch(cnt,cellTexel(u,L),0).r<T*1.6){need=1.;best=u;begin=.5;}}   // half laid already, to close the gap at once
+   if(need>.12){S s=surf(best);a=vec4(s.P,begin);b=vec4(pick(best,L),rnd.x);c=vec4(along(best,s)*(rnd.y<.5?-1.:1.),make(best,b.rgb,L,vec2(rnd4(ij,frame,9).x,rnd.w))*.25);}}
  }
  o0=a;o1=b;o2=c;}`,
     {
@@ -510,6 +514,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       ldr: t,
       flow: t,
       cnt: t,
+      painted: t,
       rows: new THREE.Vector4(),
       dt: 0,
       frame: 0,
@@ -1333,6 +1338,7 @@ export class Painter {
       ldr,
       flow,
       cnt: this.count.texture,
+      painted: this.paint.textures[0], // still the last frame's
       rows,
       dt,
       frame: this.frame,
