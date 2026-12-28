@@ -100,7 +100,7 @@ Each step, a stroke:
 
 An empty slot tries four random places and starts a stroke at the one that is thinnest. `mCount` leaves out strokes that something has just passed in front of. It reads `mNear` first, because every stroke goes through it and most are not covered. It also tries twelve for canvas left bare in the last frame, read from the alpha of `paint`, because the count misses strips narrower than a cell. Those strokes start half laid.
 
-A new stroke also gets a shape (round, flat, dragged or smeared: the four rows of the `mBrush` texture) and a size, from `make` in `mUpdate`, and keeps both for life. `variety` sets how far they differ. Both even out as `flow.w` goes from 0.9 to 2.2, so shapes with detail are painted as before.
+A new stroke also gets a shape (round, flat, dragged or smeared: the four rows of the `mBrush` texture, whose cells are twice as long as wide, like most strokes) and a size, from `make` in `mUpdate`, and keeps both for life. `variety` sets how far they differ. Both even out as `flow.w` goes from 0.9 to 2.2, so shapes with detail are painted as before.
 
 ## What a style decides
 
@@ -118,7 +118,7 @@ Styles that use none of the first three, or `body`, compile without that code (`
 - **Layer rows** are `this.rows`, passed to every shader that uses the GLSL `LAYER` snippet. Set them only through `resizePool`, which also sets the instance counts.
 - **Layer sizes** are `SIZES`, which the `LAYER` snippet passes to the shaders. `SPACING` has to match them.
 - **`SHARE`** is how much of the picture each layer has slots for. If a picture wants more, that layer thins out evenly over the one below it. Raising it costs time for every slot.
-- **Four ribbons** draw the strokes, one per layer, and two more draw outlines with the two finer brushes. `bend` gives each 8, 4, 2 or 1 segments by its usual length: over 45 px, over 15, over 12, or less, before `unit`.
+- **Four ribbons** draw the strokes, one per layer, and two more draw outlines with the two finer brushes. `bend` gives each 8, 4, 2 or 1 segments by its usual length: over 45 px, over 24, over 12, or less, before `unit`. One instance is a whole row of the pool (256 strokes), because GPUs are slow with instances of a few corners. So `position.z` holds the brush, 4 more for outlines, and 8 times the place in the row.
 - **Count grid**: `CELL` gives the layers 256, 256, 512 and 1024 columns of a 2048 x 512 target.
 - **Pool size**: full coverage wants about four strokes per cell, and a cell is `(2 * spacing)^2` pixels. `SPARE` adds room because `mUpdate` lets a cell hold 1.6 times its share, and new strokes start only in empty slots. Change them together.
 - **Object ids** are per mesh. All copies in an `InstancedMesh` share one.
