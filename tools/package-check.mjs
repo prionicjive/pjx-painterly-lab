@@ -68,7 +68,8 @@ async function check() {
   scene.add(sun, new THREE.HemisphereLight(0xbfd8ff, 0x80603c, 1));
   const material = (color, more) => new THREE.MeshStandardMaterial({ color, ...more });
   scene.add(new THREE.Mesh(new THREE.BoxGeometry(40, 0.1, 40), material(0x7d8f4e)));
-  scene.add(new THREE.Mesh(new THREE.BoxGeometry(40, 20, 0.1).translate(0, 0, -8), material(0x9db8c9)));
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(40, 20, 0.1).translate(0, 0, -8), material(0x9db8c9));
+  scene.add(wall);
   const glass = new THREE.Mesh(new THREE.SphereGeometry(0.6), material(0xffffff, { transparent: true, opacity: 0.2 }));
   glass.position.set(-1.5, 0.7, 1);
   const many = new THREE.InstancedMesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), material(0x3f6fa0), 8);
@@ -88,6 +89,25 @@ async function check() {
   arm.bind(new THREE.Skeleton(bones));
   scene.add(glass, many, arm, new THREE.Points(new THREE.SphereGeometry(2), new THREE.PointsMaterial({ size: 0.02 })));
 
+  // Things that the surface pass draws with their own shaders.
+  const waves = material(0x7d8f4e, { side: THREE.DoubleSide });
+  waves.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '$&\n transformed.z += sin(position.x * 6.0) * 0.2;');
+  };
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1, 40, 1), waves),
+    glow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.4),
+      new THREE.ShaderMaterial({
+        uniforms: { grow: { value: 1.2 } },
+        vertexShader: 'uniform float grow; void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position * grow, 1.0); }',
+        fragmentShader: 'void main() { gl_FragColor = vec4(0.8, 0.3, 0.1, 1.0); }',
+      }),
+    ),
+    sprite = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x3f6fa0 }));
+  flag.position.set(-1.6, 2, -0.5);
+  glow.position.set(0, 2.6, 0);
+  sprite.position.set(1.8, 2.2, 0);
+  scene.add(flag, glow, sprite);
   const average = () => {
     const { width: w, height: h } = renderer.domElement,
       px = new Uint8Array(w * h * 4),
@@ -112,10 +132,10 @@ async function check() {
       scene.overrideMaterial?.uuid,
       scene.children.map((o) => [o.visible, o.layers.mask, o.material?.uuid, Object.hasOwn(o, 'onBeforeRender')]),
     ]);
-  const paint = (painterly, frames) => {
+  const paint = (painterly, frames, from = camera) => {
     for (let i = 0; i < frames; i++) {
       bones[1].rotation.z = Math.sin(i / 5) / 2;
-      painterly.render(scene, camera, 0.1);
+      painterly.render(scene, from, 0.1);
     }
   };
 
@@ -138,6 +158,30 @@ async function check() {
   shots.painted = renderer.domElement.toDataURL('image/png');
   expect(shots.painted !== original, 'nothing was painted');
   expect(state() === before, 'the renderer, camera or scene was changed');
+
+  // Without perspective, and with nothing behind the scene.
+  const tall = 2.6,
+    flat = new THREE.OrthographicCamera((-tall * 16) / 9, (tall * 16) / 9, tall, -tall, 0.1, 100);
+  flat.position.copy(camera.position);
+  flat.quaternion.copy(camera.quaternion);
+  renderer.render(scene, flat);
+  const flatColor = average();
+  painterly.repaint();
+  Object.assign(painterly.settings, { warm: 0, canvas: 0, relief: 0, sat: 1, vary: 0 });
+  paint(painterly, 15, flat);
+  const flatPainted = average();
+  numbers.orthographic = { original: flatColor.map(Math.round), painted: flatPainted.map(Math.round) };
+  expect(flatPainted.every((v, i) => Math.abs(v - flatColor[i]) < 8), 'colors differ with an orthographic camera');
+  wall.visible = false;
+  renderer.setClearAlpha(0);
+  paint(painterly, 2);
+  const corner = new Uint8Array(4);
+  gl.readPixels(2, renderer.domElement.height - 3, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, corner);
+  expect(corner[3] === 0, 'the page behind an empty canvas does not show');
+  renderer.setClearAlpha(0.5);
+  wall.visible = true;
+  painterly.setStyle('Dabs');
+  Object.assign(painterly.settings, { warm: 0.5, canvas: 0.5 });
 
   // Into a render target, with an override material, which must both still be set afterwards.
   const target = new THREE.WebGLRenderTarget(200, 100);

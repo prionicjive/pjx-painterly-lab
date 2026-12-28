@@ -20,6 +20,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 
 - Fast-moving limbs get ragged. The rim of bare canvas behind them is about a third of what it was.
 - Lines about a pixel wide are thinner than in the picture and still have gaps, mostly over busy backgrounds. See "Spokes, clear glass and grass".
+- Very small shapes that a scene's own shader moves lose their strokes, and large fast ones leave a bare rim. See "Unfamiliar scenes".
 - Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
 
 ## Stroke measurements
@@ -301,7 +302,7 @@ Same tool and settings as above, 480 x 270, Dabs unless noted.
 - Still weak: spokes on a turning wheel stay patchy, and long grass in Contour turns mostly to ink. Blocks and Lamplit lose dark patterns, such as shaded bricks, by design: they simplify darks.
 - Slide stays at 0.00-0.02 everywhere, and slip in Valley and Ballroom is unchanged. In Ballroom, Contour lays the same amount of ink.
 - From a finished picture alone, Garden's fence also comes out fuller. This was only looked at, not measured.
-- Things drawn as sprites or points still have no surface of their own.
+- Things drawn as sprites or points had no surface of their own here. Most now do; see "Unfamiliar scenes".
 - The extra work is a search for thin things (up to 12 more picture reads for each pixel of the half-size flow pass), more reads for each empty finest slot, and one more read for each pixel of the finest strokes. Scenes with glass also draw those meshes again. Which of these costs the most has not been measured.
 
 Frame time on the M5 laptop at 1718 x 1222, one run. "Before" comes from the earlier runs in "Painting styles", "Filling what a moving shape uncovers" and "Outlines that hold in motion", so it is not back to back. Not timed on the RTX 4080.
@@ -464,6 +465,55 @@ Ballroom and Valley in Dabs, 480 x 270, `tools/capture.mjs`, scene and camera mo
 - **A lost WebGL context** comes back with the same average color (within 1 level).
 - The lab page paints the same as before, pixel for pixel (Dabs in Tabletop, Contour in Ballroom, Swirl in Glass).
 - Frame time was not measured. Per frame it adds only a few comparisons, and one small read from the GPU on the first frame.
+
+## Unfamiliar scenes
+
+28 December 2026. three.js r180's own example pages, painted untouched with default settings by `tools/examples.mjs` (Dabs, 480 x 270). What broke, and what changed. All of it is in the renderer, with nothing tuned for a page:
+
+- **A reversed depth buffer hid nearly every stroke**, and a logarithmic one most of them. Strokes now compare depth the way the scene does.
+- **Skies drawn as big balls or boxes stayed bare.** They sat near the camera's far limit, where the painter took them for neither sky nor surface. A backdrop around the camera now counts as sky.
+- **Many colors came out too bright.** three.js leaves colors linear when it draws into a texture, but some shaders write display colors themselves. The scene is now drawn exactly as it would be on the canvas.
+- **Shapes moved by a scene's own shader** were painted where the shader had not put them. The surface pass now borrows the material's finished shader, without its lighting. If the result does not compile, it uses the plain one, as before.
+- **Stencil cut-outs, clipping planes and polygon offset** were ignored, so hidden shapes got painted. They now apply.
+- **Instances, batches, shape keys and vertices changed by the page** now carry their strokes as they move.
+- **Solid sprites, and points at least 3 pixels wide,** now have a surface.
+- **Orthographic cameras and transparent canvases** now work. Neither did before.
+
+66 pages were run with the new version, and 65 were painted. 61 could be compared with the version before. "Color" is how far the painting is from the unpainted page, averaged over 16 x 16 pixels, in levels of 255. "Stay" is the share of strokes that live on for 1/6 s.
+
+| | Before | After |
+|---|---|---|
+| Bare canvas, average | 3.2% | 0.25% |
+| Color, average | 9.9 | 4.6 |
+| Pages with color more than 12 off | 18 | 1 |
+| Stay, average | 93.6% | 93.4% |
+
+| Page | Bare canvas, before / after | Color, before / after |
+|---|---|---|
+| shadowmap (reversed depth) | 90.8 / 0.2% | 16.8 / 4.9 |
+| camera_logarithmicdepthbuffer | 76 / 0.2% | 24.8 / 4.3 |
+| lights_hemisphere (sky ball) | 19 / 0.1% | 15.7 / 4.4 |
+| clipping_stencil | 0 / 0% | 75.6 / 4.3 |
+| buffergeometry_instancing | 0 / 11.1% | 54.8 / 6.5 |
+
+The lab scenes did not change beyond chance. `tools/capture.mjs`, Dabs, 640 x 360, both versions run together:
+
+| Scene | Bare canvas, before / after | Layers, before / after | Follows, before / after | Usual slip, before / after |
+|---|---|---|---|---|
+| Ballroom | 0.3 / 0.3% | 16.4 / 16.4 | 0.51 / 0.51 | 1.7 / 1.8° |
+| Garden | 0.6 / 0.6% | 13.0 / 12.9 | 0.43 / 0.42 | 0.5 / 0.5° |
+
+What stays unfixed:
+
+- **Thousands of tiny shapes spun by a shader** (buffergeometry_instancing) went from no bare canvas to 11%. The colors are far closer, but strokes cannot follow a motion that three.js does not know.
+- **Large birds flown by a shader** (gpgpu_birds_gltf) leave a patch of bare canvas behind them, 1.0% of the picture against none. Before, that place was covered by smeared paint.
+- **Strokes on sprites are replaced more often** (stay went from 96 to 87%), because they now ride the sprites instead of the background.
+- **Pages that draw in several steps**, such as with effects or outlines, are not painted properly. `Painterly` replaces one `render` call.
+- **Lines and wireframes** have no surface. They are painted on what is behind them.
+- **Not tried:** WebGPU scenes, Firefox and Safari (borrowing depends on reading shaders back from the browser), scenes with thousands of separate meshes, and pages whose files come from hosts this machine could not reach.
+- **Frame time has not been measured.** Scenes with ordinary materials do slightly more work on the processor for each object. Borrowed shaders and transparent canvases add work on the GPU.
+
+`tools/package-check.mjs` passes with three.js 0.180 and 0.188, now also with an orthographic camera, a transparent canvas and custom shaders. Colors there match the unpainted scene within 1 level. 0.184 was not run again.
 
 ## Ideas, not yet tried
 

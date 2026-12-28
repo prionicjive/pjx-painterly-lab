@@ -145,10 +145,11 @@ vec3 proj(vec3 P){vec4 c=VP*vec4(P,1.);return vec3(c.xy/max(c.w,1e-12)*.5+.5,c.w
 float away(vec3 P){float d=distance(P,cam)-back;return back>0.?max(d,back*2e-5):d;}
 vec3 skyP(vec2 uv){return cam+normalize(rays*vec3(uv*2.-1.,1.))*skyR;}
 // spin: how far it turned about N since the last frame, radians. clear: form of see-through things in front, 0 = none.
-struct S{vec3 P;vec3 N;vec3 D;float id;float spin;float clear;};
-S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec4 a=texelFetch(gPos,p,0),n=texelFetch(gNor,p,0);S s;s.id=a.w;s.clear=n.w;
+// bends: drawn with the scene's own shader, so it may also move in ways that D does not tell.
+struct S{vec3 P;vec3 N;vec3 D;float id;float spin;float clear;bool bends;};
+S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec4 a=texelFetch(gPos,p,0),n=texelFetch(gNor,p,0);S s;s.id=a.w;s.clear=n.w;s.bends=false;
  if(a.w<.5){s.P=skyP(uv);s.N=normalize(cam-s.P);s.D=vec3(0.);s.spin=0.;}
- else{s.P=a.xyz;s.N=n.xyz;vec4 d=texelFetch(gDis,p,0);s.D=d.xyz;s.spin=d.w;}return s;}
+ else{s.P=a.xyz;s.N=n.xyz;vec4 d=texelFetch(gDis,p,0);s.D=d.xyz;s.bends=d.w>2.;s.spin=s.bends?d.w-4.:d.w;}return s;}
 `;
 const CELL = `
 uniform vec4 spacing; uniform float coverage;
@@ -428,7 +429,7 @@ ${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textu
     SURF +
       CELL +
       LAYER +
-      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform ivec4 keep;uniform vec3 right,up,ink;
+      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform mat4 VP0;uniform ivec4 keep;uniform vec3 right,up,ink;
 ${THIN}// The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
 vec3 laid(float t,S s){vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
@@ -485,7 +486,10 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-
  vec4 rnd=rnd4(ij,frame,0);
  if(life!=0.){vec3 P=a.xyz;bool ok=false,mark=L==3&&c.w>=.25&&c.w<.5;   // mark: laid on a line or a dot, see below
   vec2 q=proj(P).xy;S s=surf(q),now=s;
-  if(distance(P,cam)>skyR*.8){ok=s.id<.5;P=cam+normalize(P-cam)*skyR;q=proj(P).xy;}
+  if(distance(P,cam)>skyR*.8){ok=s.id<.5;
+   // Without perspective every pixel looks the same way, so a sky would rush past at the least turn. Keep it on the screen.
+   if(back>0.&&VP0!=VP){vec4 h=VP0*vec4(P,1.);P=skyP(h.xy/h.w*.5+.5);}
+   P=cam+normalize(P-cam)*skyR;q=proj(P).xy;}
   else{float w=proj(P).z,tol=pxW*w*4./max(.2,dot(s.N,normalize(cam-s.P)));
    float e0=s.id<.5?1e9:distance(s.P-s.D,P)+length(s.D)*.01;vec3 D=s.D;     // e0: still under the same pixel?
    vec2 q1=q;vec3 was=vec3(0.);S s1=s;for(int i=0;i<3&&D!=was;i++){was=D;q1=proj(P+D).xy;s1=surf(q1);D=s1.D;}   // done once it settles, which is at once where nothing moves
@@ -493,8 +497,8 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-
    if(e0<=e1){D=s.D;s1=s;e1=e0;}
    if(mark&&e1>=tol){for(int i=0;i<9;i++){S o=surf(q1+(vec2(i%3,i/3)-1.)/res);float e=o.id<.5?1e9:distance(o.P-o.D,P);if(e<e1){e1=e;s1=o;D=o.D;}}}   // it may be missing from this pixel only
    // Moved in a way that three.js does not tell, as by a scene's own shader, or its parts change places: stay on what is here now.
-   if(e1>=tol&&s.id>.5&&dot(s.D,s.D)>0.&&distance(s.P,P)<tol){D=vec3(0.);s1=s;e1=distance(s.P,P);}
-   if(e1<tol){ok=true;now=s1;P+=D;if(dot(D,D)>0.||e1>tol*.25)P-=s1.N*dot(P-s1.P,s1.N);}
+   if(e1>=tol&&s.id>.5&&dot(s.D,s.D)>0.&&distance(s.P,P)<tol){D=vec3(0.);s1=s;s1.bends=true;e1=distance(s.P,P);}
+   if(e1<tol){ok=true;now=s1;P+=D;if(dot(D,D)>0.||s1.bends)P-=s1.N*dot(P-s1.P,s1.N);}
    vec3 r=proj(P);q=r.xy;if(r.z<=0.)q=vec2(-9.);}
   if(any(lessThan(q,vec2(-.03)))||any(greaterThan(q,vec2(1.03))))life=0.;
   else if(life<0.)life=min(0.,life+dt*3.);
@@ -552,6 +556,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-
       right: new V3(),
       up: new V3(),
       wipe: true,
+      VP0: m4(),
     },
     3,
   );
@@ -998,6 +1003,8 @@ export class Painter {
   /** The `dry` and `square` that the brush texture was made with. */
   private brushed = [NaN, NaN];
   private wipe = true;
+  /** The last frame's `viewProjection`. */
+  private before = new THREE.Matrix4();
   /** The page behind the canvas shows where the scene is empty. */
   private see = false;
   private readonly r: THREE.WebGLRenderer;
@@ -1304,7 +1311,7 @@ export class Painter {
     return {
       viewProjection: M.multiply(camera.matrixWorldInverse),
       eye: new V3().setFromMatrixPosition(camera.matrixWorld).addScaledVector(toward, w),
-      far: D * 2 + camera.far,
+      far: Math.max(D * 0.4, (D + camera.far) / 3), // four times this is the sky: near enough to keep its place exactly
       pixel: tall / (D * this.h),
       scale: this.scale || tall * 1.5,
       back: D - tall * 1.5, // compare distances as if seen through an ordinary lens
@@ -1533,7 +1540,9 @@ export class Painter {
       right,
       up,
       wipe,
+      VP0: this.before,
     });
+    this.before = frame.viewProjection.clone();
     this.state = [nxt, cur];
     this.timer?.mark('Draw strokes');
     this.run(this.m.mNear, this.near, surf);

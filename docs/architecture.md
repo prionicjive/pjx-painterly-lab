@@ -1,6 +1,6 @@
 # How the renderer works
 
-Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render()`. It draws the scene normally, works out where surfaces are and how they moved, then paints the picture again with brushstrokes.
+Most of it is in `src/painter.ts`, and pass 3 in `src/surfaces.ts`. `Painter.render()` replaces `renderer.render()`. It draws the scene normally, works out where surfaces are and how they moved, then paints the picture again with brushstrokes.
 
 ## One frame
 
@@ -8,7 +8,7 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 |---|---|---|---|
 | 1 | Scene | full, half-float, 4x MSAA | The ordinary lit picture |
 | 2 | `mResolve` | full, 8-bit, mipmapped | Tone-mapped colour (`ldr`). `view: 'scene'` stops here |
-| 3 | `gmat` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal + form of see-through things, world motion + spin. Draws the scene's geometry a second time. See "See-through things" |
+| 3 | `Surfaces` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal + form of see-through things, world motion + spin. Draws the scene's geometry a second time. See "See-through things" |
 | 4 | `mTensor`, `mBlur` x 2 | half | Edges found in colour, normals and depth, smoothed |
 | 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), which brush belongs here (`w`, 0 to 3) |
 | 6 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
@@ -31,6 +31,24 @@ About 17 strokes lie on each pixel in Dabs and 40 in Swirl, but only the last fe
 
 `mCore` and `mStroke` share their shader text and uniforms, and `CORE` marks what differs. Both must place a stroke's edges and decide its alpha in the same way. What a stroke hands to its pixels is packed into 12 numbers (10 for `mCore`), because laptop and phone GPUs store it in memory for every corner. Add to it sparingly. `painter.skipHidden` sets how many brushes take part (2), and 0 turns it off.
 
+### Finding surfaces in any scene
+
+`src/surfaces.ts` lends every object another material for one draw, and gives its own back afterwards.
+
+- **Ordinary meshes** get `plain`. It knows all the ways that three.js itself moves a vertex: skinning, shape keys, instances, batches, and vertex positions changed from JavaScript. For motion it needs those numbers as they were in the last frame. It keeps a copy of instances, batches and vertices only after they have changed once.
+- **Things with shaders of their own** (`ShaderMaterial`, displacement maps, an `onBeforeCompile` that moves vertices, sprites, points) are drawn with those shaders, from the program that three.js has already built. `borrow` renames their `main`, runs it, works back from `gl_Position` to the world, and replaces the output. Lighting is cut off. So a wave, a bent rod or a cut-out lands where it really is, but only the object's own movement is known, not how the shader moves things. Such a surface adds 4 to its spin, which tells `mUpdate` to lay strokes back onto it after each step (`bends`).
+- **Points** count from 3 pixels wide. Lines, wireframes, `ShadowMaterial` and anything that writes no color leave no surface.
+- **Skies** (`backdrop`): a mesh around the camera that is unlit and centered on it, or is seen from inside and leaves no depth, counts as sky, so its corners do not show in the strokes.
+- Depth, stencil, clipping planes, polygon offset, and reversed or logarithmic depth follow the scene's own materials.
+
+If a borrowed shader does not compile, the object is drawn with `plain` from then on.
+
+**Colors.** With `followTone`, the scene is drawn into a target marked `isXRRenderTarget`, because three.js then gives it exactly what the canvas would get. In an ordinary target it leaves colors linear, and shaders that write display colors come out too bright.
+
+**No perspective.** `parallel` stands an extremely long lens in for an `OrthographicCamera`, 10,000 picture heights away, so that all later passes work unchanged. `back` is taken off distances before they are compared, or no edge would show. Every pixel looks the same way, so the sky's strokes stay on the screen instead (`VP0` in `mUpdate`).
+
+**A see-through canvas.** Without a `scene.background` and with a clear alpha below 1, `mFlow` writes -1 for the brush where nothing is drawn, so no strokes start there, and `mFinish` keeps the scene's alpha.
+
 ### See-through things
 
 A pixel's paint belongs to the surface that is mostly seen there. `solidity` reads how solid a material is from its opacity, color picture, alpha map, vertex alpha and transmission. In the surface pass:
@@ -38,7 +56,7 @@ A pixel's paint belongs to the surface that is mostly seen there. `solidity` rea
 - Where a surface is at least half solid, it carries strokes, like a leaf on a cut-out card.
 - Where it is less solid, it leaves no position, so the strokes sit on what is behind it.
 - Materials that only add, subtract or multiply (flames, light beams) never carry strokes.
-- Glass and water, which are see-through without a picture, are drawn once more by `gclear`. It adds a trace of their form to the normal's `w`, strongest at the rim. `mTensor` reads it, so strokes follow a bottle, and Contour's lines run along it. `mNear` passes it on as the fraction of the object id, so that strokes stop at the rim. In styles without lines, `rim` in `mUpdate` also paints the rim lighter or darker than what is behind it, where the picture hardly shows it. This needs `EXT_float_blend`; without it, only the trace is missing.
+- Glass and water, which are see-through without a picture, are drawn once more by `clear`. It adds a trace of their form to the normal's `w`, strongest at the rim. `mTensor` reads it, so strokes follow a bottle, and Contour's lines run along it. `mNear` passes it on as the fraction of the object id, so that strokes stop at the rim. In styles without lines, `rim` in `mUpdate` also paints the rim lighter or darker than what is behind it, where the picture hardly shows it. This needs `EXT_float_blend`; without it, only the trace is missing.
 
 The layers and materials of these meshes are changed during the pass and put back after it.
 
@@ -121,12 +139,10 @@ Styles that use none of the first three, or `body`, compile without that code (`
 - `tools/package-check.mjs` packs it, installs it with `examples/minimal` in an outside folder and tries it. Run it after changing `Painterly`, what `Painter` creates or restores, or the packaging.
 - `scale` 0 is judged from the first frame after `repaint`: the median distance of what the camera sees. In ten lab scenes that was 0.8 to 1.9 times the value set by hand.
 - After a lost WebGL context, three.js makes the textures again but empty, so the painter starts from a blank canvas.
-- It needs a `PerspectiveCamera` and `EXT_color_buffer_float`.
-- `Painter` has its own tone mapping, which the lab pages use. `followTone` switches to the renderer's.
-- Lines, points and sprites leave no surface data, so whatever is behind them carries the strokes. Solid sprites, such as flat trees, are therefore painted onto the background.
-- A see-through material with its own shader counts as an effect if it leaves no depth, and as solid if it does.
-- For a mesh with several materials, only the first one's side and alpha cut-out are used.
-- `dispose()` must free anything new that `Painter` makes: targets in `rts`, materials returned by `makeMaterials`, and geometries. The surface pass keeps a copy of each skeleton's bones, which goes when the skeleton is disposed of. three.js also keeps a second program for each of the scene's materials, because they are drawn into a target. Those go with the materials.
+- It needs `EXT_color_buffer_float`.
+- `Painter` has its own tone mapping, which the lab pages use. `followTone` takes the canvas's colors instead; see "Finding surfaces in any scene".
+- A see-through material with its own shader counts as an effect if it leaves no depth. Otherwise the alpha it writes decides.
+- `dispose()` must free anything new that `Painter` makes: targets in `rts`, materials returned by `makeMaterials`, and geometries. The surface pass keeps copies of bones, instances, vertices and borrowed shaders, which go when what they came from is disposed of.
 - `FrameReader`, `Blinkers` and `OutsidePainter` have no `dispose()` yet, and are not part of the package.
 
 ## Painting a finished picture
@@ -144,6 +160,7 @@ There is no sky: everything has id 1. The slow flow in quiet areas is fixed to t
 ## Measuring
 
 - `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most. `src/speed-report.ts` shows the results in the panel and copies them as Markdown.
+- `tools/examples.mjs` paints three.js's own example pages, untouched, from a checkout of three.js. Use it after changing `src/surfaces.ts` or the way a frame is drawn. A page that draws in several steps shows 0 frames.
 - `tools/quality.mjs` runs the automatic quality against made-up devices, in a second and without painting. Use it after changing `src/quality.ts`. `COST` in it is a guess until the levels are timed on real GPUs.
 - `tools/capture.mjs` paints fixed scenes in a headless browser, saves pictures, and prints coverage, stroke counts and the slide score. It counts `layers` with `skipHidden` at 0. It rewrites shader text to measure bare canvas, so it can break when the last lines of `mUnder` or `mStroke` change.
 

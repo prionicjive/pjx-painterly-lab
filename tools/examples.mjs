@@ -10,7 +10,7 @@
 // painting at that moment, and the plain picture and painting 1/4 s later. Printed for each page:
 //   frames    how many the painter painted. 0 = the page draws in a way that `Painterly` does not take over
 //   bare      share of the picture where strokes cover less than half
-//   off       how far the painting's colors are from the picture's, averaged over 16 x 16 pixels, in levels of 255
+//   off       how far the painting's colors are from the page's own, averaged over 16 x 16 pixels, in levels of 255
 //   stay      share of strokes that live on for 1/6 s. Low = they lose their surface, or do not follow it
 //   problems  what the page or the painter complained about
 import { createServer } from 'node:http';
@@ -36,6 +36,7 @@ const { values: arg } = parseArgs({
     width: { type: 'string', default: '480' },
     height: { type: 'string', default: '270' },
     seconds: { type: 'string', default: '2.8' },
+    film: { type: 'string', default: '0' }, // also save this many painted frames, 30 a second, as <page>/0000.jpg and so on
     at: { type: 'string', default: '4' }, // how many pages at once
   },
 });
@@ -114,6 +115,13 @@ function setUp({ style, width, height }) {
         }
       if (wild.onDemand) dispatchEvent(new Event('resize'));
     },
+    pixels(renderer) {
+      const gl = renderer.getContext(),
+        { width: w, height: h } = renderer.domElement,
+        px = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return { w, h, px };
+    },
     render(renderer, plain, scene, camera) {
       const own = !wild.busy && !renderer.getRenderTarget() && (camera.isPerspectiveCamera || (camera.isOrthographicCamera && scene.isScene && !scene.children[0]?.material?.uniforms?.tDiffuse)) && !renderer.getScissorTest();
       if (!own || !wild.paint || (wild.camera && wild.camera !== camera)) return plain(scene, camera);
@@ -126,9 +134,13 @@ function setUp({ style, width, height }) {
         if (wild.shots) {
           plain(scene, camera);
           wild.shots.push(canvas.toDataURL('image/png'));
+          wild.plain = wild.pixels(renderer);
         }
         wild.painterly.render(scene, camera, wild.dt);
-        if (wild.shots) wild.shots.push(canvas.toDataURL('image/png'));
+        if (wild.shots) {
+          wild.shots.push(canvas.toDataURL('image/png'));
+          wild.painted = wild.pixels(renderer);
+        }
         wild.shots = null;
         wild.frames++;
       } finally {
@@ -139,7 +151,7 @@ function setUp({ style, width, height }) {
 }
 
 // Runs in the page, once it has loaded.
-async function measure({ seconds }) {
+async function measure({ seconds, film }) {
   const { wild } = window,
     kept = [],
     grab = () => {
@@ -178,16 +190,22 @@ async function measure({ seconds }) {
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px8);
   renderer.setRenderTarget(null);
   let bare = 0,
+    full = 0,
     off = 0,
     cells = 0;
-  for (let i = 3; i < paint.length; i += 4) if (paint[i] <= 0.5) bare++;
-  for (let y = 0; y + 16 <= h; y += 16)
-    for (let x = 0; x + 16 <= w; x += 16, cells++)
+  for (let i = 3; i < paint.length; i += 4) {
+    if (px8[i] < 128) continue; // a transparent canvas, where only the page behind it shows
+    full++;
+    if (paint[i] <= 0.5) bare++;
+  }
+  const { plain, painted } = wild;
+  for (let y = 0; y + 16 <= plain.h; y += 16)
+    for (let x = 0; x + 16 <= plain.w; x += 16, cells++)
       for (let k = 0; k < 3; k++) {
         let d = 0;
         for (let j = 0; j < 256; j++) {
-          const i = ((y + (j >> 4)) * w + x + (j & 15)) * 4 + k;
-          d += paint[i] * 255 - px8[i];
+          const i = ((y + (j >> 4)) * plain.w + x + (j & 15)) * 4 + k;
+          d += painted.px[i] - plain.px[i];
         }
         off += Math.abs(d) / 256 / 3;
       }
@@ -204,9 +222,16 @@ async function measure({ seconds }) {
     }
   wild.step(1000 / 30);
   grab();
+  const frames = [];
+  for (let i = 0; i < film; i++) {
+    wild.step(1000 / 30);
+    frames.push(renderer.domElement.toDataURL('image/jpeg', 0.92));
+    if (i % 5 === 0) await pause();
+  }
   return {
+    film: frames,
     frames: wild.frames,
-    bare: +((bare / (paint.length / 4)) * 100).toFixed(1),
+    bare: +((bare / full) * 100).toFixed(1),
     off: +(off / cells).toFixed(1),
     stay: +((stay / Math.max(all, 1)) * 100).toFixed(0),
     shots: kept,
@@ -244,11 +269,15 @@ async function paint(name) {
       }
     });
     await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
-    const { shots, ...numbers } = await Promise.race([
-      page.evaluate(measure, { seconds: +arg.seconds }),
+    const { shots, film = [], ...numbers } = await Promise.race([
+      page.evaluate(measure, { seconds: +arg.seconds, film: +arg.film }),
       new Promise((_, no) => setTimeout(() => no(new Error('took over 6 minutes')), 360_000)),
     ]);
     if (shots.length) await sheet(browser, shots, `${arg.out}/${name}.jpg`);
+    if (film.length) mkdirSync(`${arg.out}/${name}`, { recursive: true });
+    film.forEach((url, i) =>
+      writeFileSync(`${arg.out}/${name}/${String(i).padStart(4, '0')}.jpg`, Buffer.from(url.split(',')[1], 'base64')),
+    );
     return { page: name, ...numbers, problems: [...problems] };
   } catch (e) {
     return { page: name, failed: e.message.slice(0, 300), problems: [...problems] };

@@ -12,6 +12,7 @@ npm run check    # what to run before pushing
 
 ## Layout
 
+- `src/surfaces.ts`: finds the surfaces of any scene and how they moved.
 - `src/painter.ts`: the renderer. It reads only colour, world position, normal and surface motion, so scenes need no setup.
 - `src/painterly.ts`, `src/index.ts`: what other projects import. It wraps the painter and looks after size, timing and quality.
 - `src/frame-reader.ts`: paints from a finished picture instead of a scene, by finding its motion.
@@ -23,6 +24,7 @@ npm run check    # what to run before pushing
 - `src/models.ts`: ready-made models, and any `.glb` you open. The files are in `public/models`, with their [credits and licences](public/models/CREDITS.md).
 - `src/gpu-timer.ts`, `src/speed-test.ts`, `src/speed-report.ts`: GPU time for each part of a frame, and the results shown and copied.
 - `tools/capture.mjs`: pictures and measurements for before-and-after comparisons.
+- `tools/examples.mjs`: paints three.js's own example pages, to find scenes it cannot handle.
 - `tools/quality.mjs`: tries the automatic quality on made-up devices.
 - `examples/minimal`: the smallest project that uses it. `tools/package-check.mjs` installs and tries it.
 - `src/main.ts`, `src/style.css`, `index.html`: the lab page and its controls.
@@ -66,12 +68,13 @@ Things to know:
 - To stop painting for a while, just call `renderer.render` again.
 - Each painter remembers one view. For two views at once, make two.
 - Into a render target it writes finished display colors, so any later effects should not tone map or convert them again.
-- Tone mapping also applies to a plain background color, which three.js leaves out. With `NoToneMapping`, the default, there is no difference.
-- The painting is opaque, so a page behind a see-through canvas does not show.
+- With a see-through canvas and no `scene.background`, the page behind it shows around what is painted.
 
 ## Known limits
 
-- Motion from morph targets and custom vertex shaders is not tracked, so strokes there are replaced instead of carried.
+- When a custom vertex shader bends a surface, strokes stay on it but do not follow it sideways, as on flowing water. Fast bends replace them.
+- Lines, wireframes and points smaller than 3 pixels have no surface of their own, so their paint belongs to what is behind them.
+- It takes over one `renderer.render` call. If your page draws in several steps (`EffectComposer`, outline effects, views side by side), only the call you replace is painted.
 - Paint on a see-through thing sits on what is behind it, so it moves with that.
 - Draco-compressed GLBs do not open.
-- It needs `WebGLRenderer`, not `WebGPURenderer`, and a `PerspectiveCamera`.
+- It needs `WebGLRenderer`, not `WebGPURenderer`, and a `PerspectiveCamera` or `OrthographicCamera`.

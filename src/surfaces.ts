@@ -24,12 +24,16 @@ interface Program {
   program: WebGLProgram;
   vertexShader: WebGLShader;
   fragmentShader: WebGLShader;
+  /** Only there if it did not compile. */
+  diagnostics?: { runnable: boolean };
 }
 interface MaterialState {
   uniforms?: Record<string, THREE.IUniform>;
   currentProgram?: Program;
   programs?: Map<string, Program>;
 }
+/** `mat` is null if the shaders could not be used. `from`: the uniforms they share. */
+type Borrowed = Map<Program, { mat: THREE.RawShaderMaterial | null; from: object }>;
 type Batched = THREE.BatchedMesh & { _matricesTexture: THREE.DataTexture };
 type Drawn = THREE.Mesh | THREE.Points | THREE.Sprite;
 
@@ -222,38 +226,53 @@ const OLD_FRAGMENT = `#define varying in
 #define texture2DGradEXT textureGrad
 layout(location=0) out highp vec4 paint_color;
 `;
+/** Leaves out the lighting, which three.js's own fragment shaders begin once they know how solid a pixel is. */
+function unlit(glsl: string, color: string): string {
+  const main = glsl.search(MAIN),
+    from = glsl.indexOf('float faceDirection =', main);
+  if (main < 0 || from < 0 || !color || !/\bvec4 diffuseColor\b/.test(glsl.slice(main, from))) return glsl;
+  let deep = 1,
+    to = from;
+  for (; to < glsl.length && deep; to++) deep += glsl[to] === '{' ? 1 : glsl[to] === '}' ? -1 : 0;
+  return deep ? glsl : glsl.slice(0, from) + color + ' = diffuseColor;\n}' + glsl.slice(to);
+}
 const MAIN = /\bvoid\s+main\s*\(\s*(?:void)?\s*\)/;
 
 /**
- * A material's own shaders, with their output replaced by what the surface pass wants. They run in full, so whatever they do
+ * A material's own shaders, with their output replaced by what the surface pass wants. All but the lighting runs, so whatever they do
  * to the vertices or leave out of the picture also holds here.
  */
 function borrow(vertex: string, fragment: string, raw: boolean): { vertex: string; fragment: string } | null {
   if (!MAIN.test(vertex) || !MAIN.test(fragment)) return null;
-  const strip = (s: string) =>
+  const clean = (s: string) =>
     s
       .replace(/^\s*#version.*$/m, '')
       .replace(/^[ \t]*#define SHADER_(?:TYPE|NAME)\b.*$/gm, '')
-      .replace(/^[ \t]*#extension[ \t]+GL_(?:OES|EXT)_.*$/gm, '')
-      .replace(MAIN, 'void paint_theirs()');
+      .replace(/^[ \t]*#extension[ \t]+GL_(?:OES|EXT)_.*$/gm, '');
   const modern = (s: string) => /^\s*#version 300 es/.test(s);
   if (!modern(vertex)) vertex = OLD_VERTEX + vertex;
   if (!modern(fragment)) fragment = OLD_FRAGMENT + fragment;
   // Their colour becomes an ordinary variable, because only so many outputs fit.
   let color = '';
-  fragment = strip(fragment).replace(
+  fragment = clean(fragment).replace(
     /^[ \t]*(?:layout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*)?out\s+(?:(?:highp|mediump|lowp)\s+)?(vec[1-4]|float)\s+(\w+)\s*;/gm,
     (_, at: string | undefined, type: string, name: string) => {
       if (type === 'vec4' && (!color || at === '0')) color = name;
       return `highp ${type} ${name};`;
     },
   );
-  const viewed = !raw && /\bvNormal\b/.test(vertex) && /\bnormalMatrix\b/.test(vertex) && !/#define FLAT_SHADED/.test(vertex),
-    standard = viewed && /\btransformedNormal\b/.test(vertex) && /\bnormal\s*=\s*normalize\(\s*vNormal\s*\)/.test(fragment);
+  const lit = fragment;
+  fragment = unlit(fragment, color);
+  const rename = (s: string) => s.replace(MAIN, 'void paint_theirs()'),
+    viewed = !raw && /\bvNormal\b/.test(vertex) && /\bnormalMatrix\b/.test(vertex) && !/#define FLAT_SHADED/.test(vertex),
+    standard = viewed && /\btransformedNormal\b/.test(vertex) && /\bnormal\s*=\s*normalize\(\s*vNormal\s*\)/.test(lit);
   return {
-    vertex: `${strip(vertex)}
+    vertex: `${rename(clean(vertex))}
 uniform highp vec3 paint_eye;uniform highp mat4 paint_back,paint_since;
 out highp vec3 paint_W,paint_D;
+#ifdef PAINT_POINTS
+flat out highp vec2 paint_zw;
+#endif
 ${raw ? '' : 'uniform highp sampler2D paint_shape;uniform bool paint_shaped;out highp vec3 paint_N;'}
 void main(){paint_theirs();
  // Back from the screen to the world.
@@ -266,13 +285,23 @@ ${raw ? '' : ` highp mat3 turned=mat3(modelMatrix);
  if(paint_shaped){int s=textureSize(paint_shape,0).x,x=gl_VertexID*3%s,y=gl_VertexID*3/s;
  paint_D+=mat3(modelMatrix)*(position-vec3(texelFetch(paint_shape,ivec2(x,y),0).r,texelFetch(paint_shape,ivec2(x+1,y),0).r,texelFetch(paint_shape,ivec2(x+2,y),0).r));}`}
 #ifdef PAINT_POINTS
- if(gl_PointSize<PAINT_POINTS)gl_Position=vec4(9.,9.,9.,1.);
+ paint_zw=gl_Position.zw;if(gl_PointSize<PAINT_POINTS)gl_Position=vec4(9.,9.,9.,1.);
 #endif
 }`,
-    fragment: `${strip(fragment)}
-in highp vec3 paint_W,paint_D;uniform highp vec3 paint_eye,paint_ahead;uniform highp float paint_id,paint_cut;uniform bool paint_card;${raw ? '' : 'in highp vec3 paint_N;'}
+    fragment: `${rename(fragment)}
+#ifdef PAINT_POINTS
+in highp vec3 paint_D;flat in highp vec2 paint_zw;uniform highp mat4 paint_back;uniform highp vec2 paint_size;
+#else
+in highp vec3 paint_W,paint_D;
+#endif
+uniform highp vec3 paint_eye,paint_ahead;uniform highp float paint_id,paint_cut;uniform bool paint_card;${raw ? '' : 'in highp vec3 paint_N;'}
 layout(location=0) out highp vec4 paint_0;layout(location=1) out highp vec4 paint_1;layout(location=2) out highp vec4 paint_2;
-void main(){highp vec3 ex=dFdx(paint_W),ey=dFdy(paint_W),dx=dFdx(paint_D),dy=dFdy(paint_D),g=cross(ex,ey);
+void main(){
+#ifdef PAINT_POINTS
+ // A point is one corner, but its strokes need a place for every pixel of it.
+ highp vec3 paint_W=paint_eye+(paint_back*vec4((gl_FragCoord.xy/paint_size*2.-1.)*paint_zw.y,paint_zw)).xyz;
+#endif
+ highp vec3 ex=dFdx(paint_W),ey=dFdy(paint_W),dx=dFdx(paint_D),dy=dFdy(paint_D),g=cross(ex,ey);
  paint_theirs();
 ${color ? ` if(paint_cut>0.&&${color}.a<paint_cut)discard;` : ''}
  highp vec3 toward=dot(paint_ahead,paint_ahead)>0.?-paint_ahead:paint_eye-paint_W,n=normalize((paint_card?toward:g/max(length(g),1e-30))+1e-9);
@@ -281,17 +310,18 @@ ${raw ? '' : ` // The shape's own normals are smoother than its triangles, but h
 ${standard ? ' if(!paint_card)n=normalize((vec4(vNormal,0.)*viewMatrix).xyz+1e-9);' : ''}
  if(dot(n,toward)<0.)n=-n;
  highp float turn=paint_card?0.:.5*(dot(dx,ey)-dot(dy,ex))/max(length(g),1e-20)*(dot(g,n)<0.?-1.:1.);
- paint_0=vec4(paint_W,paint_id);paint_1=vec4(n,0.);paint_2=vec4(paint_D,asin(clamp(turn,-1.,1.)));}`,
+ // The 4 tells the painter that this may move in ways that paint_D leaves out.
+ paint_0=vec4(paint_W,paint_id);paint_1=vec4(n,0.);paint_2=vec4(paint_D,4.+asin(clamp(turn,-1.,1.)));}`,
   };
 }
 
 /**
  * Is this a painted sky rather than a thing? Then its strokes should not show the corners of the box or ball that it is on. A
- * backdrop is solid but leaves no depth, or is unlit and goes all round the camera, which stands in its middle.
+ * backdrop is seen from inside and leaves no depth, or is unlit and goes all round the camera, which stands in its middle.
  */
 function backdrop(o: THREE.Object3D, m: THREE.Material, eye: THREE.Vector3): boolean {
   if (!(o instanceof THREE.Mesh) || m.transparent) return false;
-  if (!m.depthWrite && m.colorWrite) return true;
+  if (!m.depthWrite && m.colorWrite && m.side === THREE.BackSide) return true;
   if (!(m instanceof THREE.MeshBasicMaterial || m instanceof THREE.ShaderMaterial)) return false;
   if (o instanceof THREE.InstancedMesh || o instanceof THREE.SkinnedMesh || o instanceof THREE.BatchedMesh) return false;
   const g = o.geometry as THREE.BufferGeometry;
@@ -314,13 +344,16 @@ export class Surfaces {
   /** Bone, instance and vertex positions of the last frame, by the object that owns them. */
   private readonly kept = new WeakMap<object, Kept>();
   private readonly textures = new Set<THREE.DataTexture>();
-  /** Borrowed shaders, by material and then by program. `null` = they could not be used. */
-  private readonly own = new WeakMap<THREE.Material, Map<string, { mat: THREE.RawShaderMaterial | null; from: object }>>();
+  /** Borrowed shaders, by material and then by the program they come from. */
+  private readonly own = new WeakMap<THREE.Material, Borrowed>();
+  /** Which kind of mesh a program is for: whether it draws instances, batches and skins, as three digits. */
+  private readonly kinds = new WeakMap<Program, string>();
   private readonly borrowed = new Set<THREE.RawShaderMaterial>();
   private readonly shared = {
     paint_eye: { value: new THREE.Vector3() },
     paint_ahead: { value: new THREE.Vector3() },
     paint_back: { value: new THREE.Matrix4() },
+    paint_size: { value: new THREE.Vector2() },
   };
 
   constructor(private readonly r: THREE.WebGLRenderer) {}
@@ -429,8 +462,14 @@ export class Surfaces {
     return copy!;
   }
 
+  private giveBack(m: THREE.RawShaderMaterial | null): void {
+    if (!m) return;
+    m.dispose();
+    this.borrowed.delete(m);
+  }
+
   /** The material's own shaders with our output, if they place vertices or cut outlines in a way of their own. */
-  private ownShaders(o: Drawn, m: THREE.Material): THREE.RawShaderMaterial | null {
+  private ownShaders(o: Drawn, m: THREE.Material, after: (() => void)[]): THREE.RawShaderMaterial | null {
     const card = !(o instanceof THREE.Mesh),
       custom = m instanceof THREE.ShaderMaterial,
       displaced = !!(m as THREE.MeshStandardMaterial).displacementMap,
@@ -439,36 +478,38 @@ export class Surfaces {
     // It has been drawn already, in the ordinary picture, so three.js has its finished shaders.
     const state = this.r.properties.get(m) as MaterialState,
       gl = this.r.getContext(),
+      raw = m instanceof THREE.RawShaderMaterial,
+      kind = [THREE.InstancedMesh, THREE.BatchedMesh, THREE.SkinnedMesh].map((c) => +(o instanceof c)).join(''),
+      // One material can serve several kinds of mesh, each with a program of its own.
       fits = (p: Program) => {
-        const v = gl.getShaderSource(p.vertexShader) ?? '';
-        if (!v) return false;
-        if (m instanceof THREE.RawShaderMaterial) return true;
-        // One material can serve several kinds of mesh, each with a program of its own.
-        return (
-          /#define USE_INSTANCING\b/.test(v) === o instanceof THREE.InstancedMesh &&
-          /#define USE_BATCHING\b/.test(v) === o instanceof THREE.BatchedMesh &&
-          /#define USE_SKINNING\b/.test(v) === o instanceof THREE.SkinnedMesh
-        );
+        let k = this.kinds.get(p);
+        if (k === undefined) {
+          const v = gl.getShaderSource(p.vertexShader) ?? '';
+          k = ['INSTANCING', 'BATCHING', 'SKINNING'].map((x) => +new RegExp(`#define USE_${x}\\b`).test(v)).join('');
+          this.kinds.set(p, k);
+        }
+        return raw || k === kind;
       },
       { currentProgram, uniforms } = state;
     if (!currentProgram || !uniforms) return null;
-    const kind = `${o.type}${+(o instanceof THREE.InstancedMesh)}${+(o instanceof THREE.SkinnedMesh)}${+(o instanceof THREE.BatchedMesh)}${m.version}`;
-    let kinds = this.own.get(m);
-    if (!kinds) {
-      const made = (kinds = new Map());
-      this.own.set(m, made);
+    const program = fits(currentProgram) ? currentProgram : [...(state.programs?.values() ?? [])].find(fits);
+    if (!program) return null;
+    let made = this.own.get(m);
+    if (!made) {
+      const all: Borrowed = (made = new Map());
+      this.own.set(m, all);
       m.addEventListener('dispose', () => {
-        for (const { mat } of made.values()) if (mat) (mat.dispose(), this.borrowed.delete(mat));
+        for (const { mat } of all.values()) this.giveBack(mat);
         this.own.delete(m);
       });
     }
-    const found = kinds.get(kind);
+    const found = made.get(program);
     if (found?.from === uniforms) return found.mat;
-    if (found?.mat) (found.mat.dispose(), this.borrowed.delete(found.mat));
-    const program = fits(currentProgram) ? currentProgram : [...(state.programs?.values() ?? [])].find(fits),
-      vertex = program && gl.getShaderSource(program.vertexShader),
-      fragment = program && gl.getShaderSource(program.fragmentShader),
-      raw = m instanceof THREE.RawShaderMaterial,
+    this.giveBack(found?.mat ?? null);
+    // A material that is changed often leaves programs behind.
+    if (made.size > 8) for (const [p, { mat }] of made) (this.giveBack(mat), made.delete(p));
+    const vertex = gl.getShaderSource(program.vertexShader),
+      fragment = gl.getShaderSource(program.fragmentShader),
       glsl =
         vertex && fragment && (card || custom || displaced || !usualPlacing(vertex)) ? borrow(vertex, fragment, raw) : null;
     let mat: THREE.RawShaderMaterial | null = null;
@@ -497,8 +538,16 @@ export class Surfaces {
       mat.clipping = !custom || m.clipping;
       if (o instanceof THREE.BatchedMesh) mat.extensions = { ...mat.extensions, multiDraw: true };
       this.borrowed.add(mat);
+      // Not every shader survives this. One that does not is left to the plain material from then on.
+      const tried = mat,
+        entry = made;
+      after.push(() => {
+        if ((this.r.properties.get(tried) as MaterialState).currentProgram?.diagnostics?.runnable !== false) return;
+        this.giveBack(tried);
+        entry.set(program, { mat: null, from: uniforms });
+      });
     }
-    kinds.set(kind, { mat, from: uniforms });
+    made.set(program, { mat, from: uniforms });
     return mat;
   }
 
@@ -526,6 +575,7 @@ export class Surfaces {
       [right, up, behind] = [0, 1, 2].map(() => new THREE.Vector3());
     matrixWorld.extractBasis(right, up, behind);
     shared.paint_eye.value.setFromMatrixPosition(matrixWorld);
+    shared.paint_size.value.set(target.width, target.height);
     shared.paint_ahead.value.set(0, 0, 0);
     if (camera instanceof THREE.OrthographicCamera) shared.paint_ahead.value.copy(behind).negate();
     const flat = camera instanceof THREE.OrthographicCamera,
@@ -592,7 +642,7 @@ export class Surfaces {
           anyClear = true;
         }
         if (look.most < look.cut) return none;
-        const own = this.ownShaders(o, mat);
+        const own = this.ownShaders(o, mat, after);
         if (own) {
           own.side = mat.side;
           own.transparent = mat.transparent;
@@ -612,12 +662,6 @@ export class Surfaces {
         // Shape keys start from what is left after all of them, unless they are given as differences.
         base = morph ? (geometry.morphTargetsRelative ? 1 : 1 - morph.reduce((a, b) => a + b, 0)) : 1,
         morphed = !!morph && !!prev.morph && prev.morph.length === morph.length && prev.morph.some((x, i) => x !== morph[i]);
-      // How far it moved since the last frame, as a matrix. All 0 when it stood still.
-      const since = new THREE.Matrix4(),
-        rigid = !prev.m.equals(o.matrixWorld) && o.matrixWorld.determinant() !== 0;
-      if (rigid) since.copy(prev.m).multiply(new THREE.Matrix4().copy(o.matrixWorld).invert());
-      since.elements.forEach((x, i) => (since.elements[i] = (i % 5 ? 0 : i === 15 ? x : 1) - x));
-
       const hooks = (['onBeforeRender', 'onAfterRender'] as const).map(
         (k) => [k, Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null] as const,
       );
@@ -643,7 +687,11 @@ export class Surfaces {
           const v = using.uniforms;
           v.paint_id.value = as;
           v.paint_cut.value = mat.transparent ? look.cut : 0;
-          v.paint_since.value.copy(since);
+          // How far it moved since the last frame, as a matrix. All 0 when it stood still.
+          const since = (v.paint_since.value as THREE.Matrix4).identity(),
+            moved = !prev.m.equals(o.matrixWorld) && o.matrixWorld.determinant() !== 0;
+          if (moved) since.copy(o.matrixWorld).invert().premultiply(prev.m);
+          for (let i = 0; i < 16; i++) since.elements[i] = (i % 5 ? 0 : 1) - since.elements[i];
           v.paint_shape.value = shape;
           v.paint_shaped.value = !!shape;
           if (o instanceof THREE.Sprite) v.center.value.copy(o.center);
