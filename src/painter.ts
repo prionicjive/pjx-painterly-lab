@@ -75,6 +75,20 @@ export interface PaintSettings extends BrushStyle {
   warm: number;
   canvas: number;
 }
+/** How much work goes into each frame. It never touches the settings in `p`, so a style keeps its character at any quality. */
+export interface Quality {
+  /** Share of the visible pixels to paint, up to 1. The finish always runs at full size. */
+  pixels: number;
+  /** The most edge smoothing (MSAA) for the picture under the paint. `Painter.samples` can lower it further. */
+  samples: number;
+  /** Multiplies the brush size. Broader strokes means fewer of them. */
+  broader: number;
+  /** Multiplies the coverage. */
+  coverage: number;
+}
+export const FULL_QUALITY: Quality = { pixels: 1, samples: 4, broader: 1, coverage: 1 };
+const SETTLE = 1; // seconds that a change of quality takes to show in the strokes
+
 /** Everything the painter reads to paint one frame. `render` makes it from a scene; `FrameReader` from a bare picture. */
 export interface Frame {
   /** The finished picture: display colours, mipmapped, `OVER` times the visible size on each side. */
@@ -481,7 +495,7 @@ ${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textu
     SURF +
       CELL +
       LAYER +
-      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform vec3 right,up,ink;
+      `uniform sampler2D s0,s1,s2,ldr,flow,cnt,painted;uniform float dt,frame,since,repaint,widthPx,variety,line,linePx,byColour;uniform bool wipe;uniform ivec4 keep;uniform vec3 right,up,ink;
 ${THIN}// The flow at a screen position, laid onto the surface there: the direction along it that looks the same from here.
 vec3 laid(float t,S s){vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
@@ -533,7 +547,7 @@ vec3 pick(vec2 uv,int L,bool mark){inked=0.;vec3 c=textureLod(ldr,uv,max(0.,log2
 float make(vec2 uv,vec3 c,int L,vec2 x){float calm=L==3?0.:1.-smoothstep(.9,2.2,textureLod(flow,uv,0.).w),light=smoothstep(.35,.8,luma(c));
  vec3 k=vec3(.18,.35-.2*light,.15+.35*light)*variety*calm;float shape=x.x<k.x?1.:x.x<k.x+k.y?2.:x.x<k.x+k.y+k.z?3.:0.;
  return shape+.5+.49*(x.y*2.-1.-.28*variety)*calm/1.28;}   // slightly smaller on average, so the paint on each pixel stays the same
-void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
+void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-(L==0?0:rows[L-1])>=keep[L];   // in a row that is about to go
  vec4 a=texelFetch(s0,ij,0),b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);float life=wipe?0.:a.w;
  vec4 rnd=rnd4(ij,frame,0);
  if(life!=0.){vec3 P=a.xyz;bool ok=false,mark=L==3&&c.w>=.25&&c.w<.5;   // mark: laid on a line or a dot, see below
@@ -556,11 +570,11 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   if(!mark){vec3 F=along(qc,now);if(dot(F,T)<0.)F=-F;T=mix(T,F,1.-exp(-dt));}c.xyz=normalize(T+1e-6);   // and settle slowly into the flow
   float n=texelFetch(cnt,cellTexel(qc,L),0).r,full=want(qc,L);if(mark)full*=2.;
   if(n>full*1.6+min(full,1.)&&rnd.x<(n-full*1.6)/n*dt*(mark?30.:3.))life=mark?0.:-1.;   // at once, or sparks would leave trails
-  if(rnd.y<repaint*dt)life=-1.;}}
+  if(rnd.y<repaint*dt||(spare&&rnd.w<dt*6.))life=-1.;}}
   a=vec4(P,life);
  }else{a=vec4(0.);
   float start=float(L)*.48;bool mark=false;
-  if(since>start&&!wipe&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.,begin=.01;
+  if(since>start&&!wipe&&!spare&&rnd.z<1.-exp(-dt*(since<2.?5.:25.))){vec2 best=vec2(0.);float need=0.,begin=.01;
    for(int i=0;i<4;i++){vec2 u=rnd4(ij,frame,i+1).xy;float T=want(u,L),n=texelFetch(cnt,cellTexel(u,L),0).r;
   float k=(T-n)/(T+.5);if(T>.4&&k>need){need=k;best=u;}}
    // The count alone misses a strip that a moving shape has just uncovered, because the shape's own strokes fill the cell. So
@@ -589,6 +603,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       cnt: t,
       painted: t,
       rows: new THREE.Vector4(),
+      keep: new THREE.Vector4(),
       dt: 0,
       frame: 0,
       since: 0,
@@ -615,6 +630,13 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);if(L>0)ij.y+=was
  o0=texelFetch(s0,ij,0);o1=texelFetch(s1,ij,0);o2=texelFetch(s2,ij,0);}`,
     { s0: t, s1: t, s2: t, rows: new THREE.Vector4(), was: new THREE.Vector4() },
     3,
+  );
+
+  // Carries the last frame's paint over to a new size.
+  const mKeep = pass(
+    `uniform sampler2D col,hgt;void main(){o0=texture(col,uv);o1=texture(hgt,uv);}`,
+    { col: t, hgt: t },
+    2,
   );
 
   // Alpha starts at 0 here, so after the strokes are drawn it holds how much of each pixel they cover.
@@ -702,6 +724,7 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
     mFlow,
     mUpdate,
     mMove,
+    mKeep,
     mUnder,
     mBrush,
     mKuw,
@@ -1033,15 +1056,26 @@ export class Painter {
   brushDirty = true;
   /** Most strokes the painter may keep. Where a small brush would need more, it paints with a slightly larger one. */
   maxStrokes = 262144;
-  /** Edge smoothing (MSAA) for the picture under the paint. Takes effect at the next `setSize`. */
+  /** Edge smoothing (MSAA) for the picture under the paint. Takes effect at the next `setSize`. `Quality` can lower it. */
   samples = 4;
   /** Set this to time each part of a frame on the GPU. */
   timer: PassTimer | null = null;
   /** Changes what the painter knows about a scene before it paints it. For testing how little it can work from. */
   filter: ((frame: Frame) => Frame) | null = null;
+  /** Size of the painting in pixels, with its margin. Smaller than the visible picture when the quality is lowered. */
   w = 0;
   h = 0;
   frame = 0;
+  private quality = FULL_QUALITY;
+  /** What `setSize` was given, and the same with the margin. */
+  private seen = [0, 0];
+  private full = [0, 0];
+  /** Where the brush is on its way to `quality`, and the seconds left until it gets there. */
+  private broader = 1;
+  private thinner = 1;
+  private settle = 0;
+  /** Drop the rows of the pool that the new quality has no use for, once it has settled. */
+  private trim = false;
   private sinceReset = 0;
   private wipe = true;
   private nextId = 1;
@@ -1131,14 +1165,35 @@ export class Painter {
     this.setSize(1280, 720);
   }
 
+  /** Change how much work goes into each frame. The strokes stay, and ease over to their new size and number. */
+  setQuality(quality: Quality): void {
+    if (quality === this.quality) return;
+    this.quality = quality;
+    if (quality.broader !== this.broader || quality.coverage !== this.thinner) {
+      this.settle = SETTLE;
+      this.trim = true;
+    }
+    this.setSize(this.seen[0], this.seen[1]);
+  }
+  /** True while a change of quality is still on its way, so frame times do not yet show what it saves. */
+  get settling(): boolean {
+    return this.settle > 0;
+  }
+
   /** Size of the visible picture, in pixels. */
   setSize(w: number, h: number): void {
-    w = Math.max(16, Math.round(w * OVER));
-    h = Math.max(16, Math.round(h * OVER));
-    if (this.w === w && this.h === h && this.sceneRT.samples === this.samples) return;
+    const big = (n: number, k: number) => Math.max(16, Math.round(n * k * OVER)),
+      k = Math.sqrt(this.quality.pixels),
+      samples = Math.min(this.samples, this.quality.samples);
+    this.seen = [w, h];
+    this.full = [big(w, 1), big(h, 1)];
+    w = big(w, k);
+    h = big(h, k);
+    if (this.w === w && this.h === h && this.sceneRT.samples === samples) return;
     this.w = w;
     this.h = h;
-    for (const t of this.rts) t.dispose();
+    const old = this.rts,
+      was = this.paint as Target | undefined;
     const f = this.f,
       H = THREE.HalfFloatType,
       lin = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
@@ -1146,7 +1201,7 @@ export class Painter {
     const rt = (W: number, HH: number, o: THREE.RenderTargetOptions) => new THREE.WebGLRenderTarget(W, HH, o),
       hw = w >> 1,
       hh = h >> 1;
-    this.sceneRT = rt(w, h, f(H, { ...lin, depthBuffer: true, samples: this.samples }));
+    this.sceneRT = rt(w, h, f(H, { ...lin, depthBuffer: true, samples }));
     this.gRT = rt(w, h, f(THREE.FloatType, { count: 3, depthBuffer: true }));
     // Only position needs full precision. This makes the target a third smaller.
     this.gRT.textures[1].type = this.gRT.textures[2].type = H;
@@ -1173,6 +1228,13 @@ export class Painter {
       this.kuw,
       this.postRT,
     ];
+    // Strokes are placed by looking at the last frame's paint. Without it, they would take the whole canvas for bare.
+    if (was) {
+      const target = this.r.getRenderTarget();
+      this.run(this.m.mKeep, this.paint, { col: was.textures[0], hgt: was.textures[1] });
+      this.r.setRenderTarget(target);
+    }
+    for (const t of old) t.dispose();
   }
 
   /** Give each brush size this many rows of strokes, keeping the strokes already painted. */
@@ -1204,26 +1266,49 @@ export class Painter {
     });
   }
 
-  /** Make room for the strokes this brush needs. Returns the brush size to use, larger if they would be too many. */
-  private fitPool(size: number, unit: number): number {
-    const want = (s: number) =>
-        SPACING.map((d, i) =>
-          Math.ceil((SHARE[i] * SPARE * this.p.coverage * this.w * this.h) / (d * s * unit) ** 2 / N),
-        ),
-      most = Math.floor(this.maxStrokes / N),
-      sum = (a: number[]) => a.reduce((x, y) => x + y);
-    let need = want(size);
-    if (sum(need) > most) {
-      size *= Math.sqrt(sum(need) / (most - SIZES.length)); // the spare rows allow for rounding up
-      need = want(size);
+  /**
+   * Make room for the strokes this brush needs. Returns the brush size to use, larger if they would be too many, and how
+   * many rows of each brush to keep strokes in.
+   */
+  private fitPool(size: number, coverage: number, unit: number): { size: number; keep: number[] } {
+    const most = Math.floor(this.maxStrokes / N),
+      sum = (a: number[]) => a.reduce((x, y) => x + y),
+      fit = (size: number, coverage: number) => {
+        const want = (s: number) =>
+          SPACING.map((d, i) => Math.ceil((SHARE[i] * SPARE * coverage * this.w * this.h) / (d * s * unit) ** 2 / N));
+        let need = want(size);
+        if (sum(need) > most) {
+          size *= Math.sqrt(sum(need) / (most - SIZES.length)); // the spare rows allow for rounding up
+          need = want(size);
+        }
+        return { size, need };
+      },
+      roomy = (need: number[]) => {
+        const more = need.map((n) => Math.ceil(n * 1.15));
+        return sum(more) > most ? need : more;
+      },
+      now = fit(size, coverage),
+      have = SIZES.map((_, i) => this.rows[i + 1] - this.rows[i]);
+    let need = now.need,
+      keep = have;
+    if (this.trim) {
+      // On the way to another quality. Make room for the end at once if it needs more, or empty the rows it has no use
+      // for and then drop them, because even an empty slot costs time.
+      const { broader, coverage: share } = this.quality,
+        goal = fit(Math.max(0.6, this.p.size * broader), this.p.coverage * share).need;
+      if (this.settle > 0) {
+        need = need.map((n, i) => Math.max(n, goal[i]));
+        keep = roomy(goal);
+      } else {
+        this.trim = false;
+        if (sum(have) > sum(roomy(goal))) this.resizePool(roomy(goal));
+        return { size: now.size, keep: roomy(goal) };
+      }
     }
-    const have = SIZES.map((_, i) => this.rows[i + 1] - this.rows[i]);
     // Grow a little past the need, and shrink only when far too big, so dragging a slider rarely resizes.
-    if (need.some((n, i) => n > have[i]) || sum(have) > sum(need) * 2) {
-      const roomy = need.map((n) => Math.ceil(n * 1.15));
-      this.resizePool(sum(roomy) > most ? need : roomy);
-    }
-    return size;
+    if (need.some((n, i) => n > have[i]) || sum(have) > sum(need) * 2) this.resizePool(roomy(need));
+    else return { size: now.size, keep };
+    return { size: now.size, keep: this.trim ? keep : roomy(need) };
   }
 
   /** Wipe the canvas and paint it again from blank. */
@@ -1427,6 +1512,12 @@ export class Painter {
     r.autoClear = false;
     this.frame++;
     this.sinceReset += dt;
+    const { broader, coverage } = this.quality,
+      ease = this.wipe || dt >= this.settle ? 1 : dt / this.settle;
+    this.settle = ease === 1 ? 0 : this.settle - dt;
+    this.broader = ease === 1 ? broader : this.broader + (broader - this.broader) * ease;
+    this.thinner = ease === 1 ? coverage : this.thinner + (coverage - this.thinner) * ease;
+    const size = p.size * this.broader;
     const surf = {
       gPos: frame.position,
       gNor: frame.normal,
@@ -1448,43 +1539,43 @@ export class Painter {
       ...surf,
       ten: this.ten.texture,
       ldr: frame.picture,
-      thinPx: 5.5 * p.size * unit,
+      thinPx: 5.5 * size * unit,
       swirl: p.swirl,
       worldScale: frame.scale,
       detail: p.detail,
-      smallPx: 16 * p.size * unit, // half the width of the window that looks for small shapes, in this target's pixels
+      smallPx: 16 * size * unit, // half the width of the window that looks for small shapes, in this target's pixels
     });
     const flow = this.flow.texture,
       ldr = frame.picture;
 
-    if (view !== 'post') this.strokes(frame, surf, dt, unit);
+    if (view !== 'post') this.strokes(frame, surf, dt, unit, size);
     if (view !== 'strokes') {
       this.timer?.mark('Post filter');
       this.run(this.m.mKuw, this.kuw, {
         ldr,
         flow,
         res: surf.res,
-        radius: Math.min(14, Math.max(2.5, 6.5 * p.size * unit)),
+        radius: Math.min(14, Math.max(2.5, 6.5 * size * unit)),
       });
       this.run(this.m.mPost, this.postRT, {
         src: this.kuw.texture,
         flow,
         res: surf.res,
-        len: 26 * p.size * p.length * unit,
+        len: 26 * size * p.length * unit,
         vary: p.vary,
-        grain: Math.max(1.2, 2.4 * p.size * unit),
+        grain: Math.max(1.2, 2.4 * size * unit),
       });
     }
     const fin = (rt: Target) =>
       this.run(this.m.mFinish, target, {
         col: rt.textures[0],
         hgt: rt.textures[1],
-        res: surf.res,
+        res: new V2(this.full[0], this.full[1]), // the canvas texture and relief stay sharp at any quality
         relief: p.relief,
         sat: p.sat,
         warm: p.warm,
         canvas: p.canvas,
-        unit,
+        unit: this.full[1] / OVER / 800,
       });
     this.timer?.mark('Finish');
     if (view === 'compare') {
@@ -1500,12 +1591,13 @@ export class Painter {
     this.timer?.stop();
   }
 
-  private strokes(frame: Frame, surf: Values, dt: number, unit: number): void {
+  private strokes(frame: Frame, surf: Values, dt: number, unit: number, size: number): void {
     const { picture: ldr, byColour, right, up } = frame,
       flow = this.flow.texture,
       r = this.r,
       p = this.p,
-      s = this.fitPool(Math.max(0.6, p.size), unit),
+      coverage = p.coverage * this.thinner,
+      { size: s, keep } = this.fitPool(Math.max(0.6, size), coverage, unit),
       rows = this.rows.slice(1);
     if (this.brushDirty) {
       this.run(this.m.mBrush, this.brush, { dry: p.dry, square: p.square });
@@ -1515,7 +1607,6 @@ export class Painter {
     const widthPx = 36 * s * unit,
       lengthPx = 92 * s * p.length * unit,
       spacing = new THREE.Vector4(...SPACING).multiplyScalar(s * unit),
-      coverage = p.coverage,
       hex = (c: number) => new THREE.Color().setHex(c, THREE.LinearSRGBColorSpace); // display colours, as in the picture
     const [cur, nxt] = this.state;
     this.set(this.mCount, { ...surf, s0: cur.textures[0], rows, spacing, coverage });
@@ -1540,6 +1631,7 @@ export class Painter {
       cnt: this.count.texture,
       painted: this.paint.textures[0], // still the last frame's
       rows,
+      keep,
       dt,
       frame: this.frame,
       since: this.sinceReset,
@@ -1547,7 +1639,7 @@ export class Painter {
       variety: p.variety,
       widthPx,
       line: p.line,
-      thinPx: 5.5 * p.size * unit,
+      thinPx: 5.5 * size * unit,
       linePx: 8 * s * unit,
       byColour,
       ink: hex(p.ink),

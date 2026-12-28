@@ -6,6 +6,7 @@ import { campfire, garden, glass, studio } from './hard-scenes';
 import { CREDITS, MODEL_NAMES, Models, type ModelName } from './models';
 import { GpuTimer } from './gpu-timer';
 import { FrameReader } from './frame-reader';
+import { AutoQuality, FIXED, firstLevel, LEVELS, QUALITY_NAMES, type QualityName } from './quality';
 import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
 import { showReport } from './speed-report';
 import { speedTest, type SpeedCase } from './speed-test';
@@ -60,6 +61,7 @@ const st: {
   view: View;
   scene: SceneName | ModelName | '';
   style: StyleName;
+  quality: QualityName;
   split: number;
   drift: boolean;
   play: boolean;
@@ -67,6 +69,7 @@ const st: {
   view: 'strokes',
   scene: 'tabletop',
   style: 'Dabs',
+  quality: 'auto',
   split: 0.5,
   drift: !matchMedia('(prefers-reduced-motion:reduce)').matches,
   play: true,
@@ -89,6 +92,13 @@ function start(): void {
   ctl.enableDamping = true;
   ctl.maxPolarAngle = 1.62;
   const outside = new OutsidePainter(renderer, painter, new FrameReader(renderer));
+  const auto = new AutoQuality(firstLevel());
+  let level = 0; // the one in use
+  /** Paint at one of `LEVELS`. */
+  function setLevel(n: number) {
+    level = n;
+    painter.setQuality(LEVELS[n]);
+  }
   let cur: LabScene,
     shared: Outside | null = null, // a window being painted instead of `cur`
     manual = false, // true while a test drives the frames
@@ -109,6 +119,7 @@ function start(): void {
     ctl.update();
     az0 = ctl.getAzimuthalAngle();
     painter.scale = d.scale;
+    auto.reset();
     d.tick(0);
     painter.repaint();
     say('');
@@ -119,6 +130,7 @@ function start(): void {
     shared?.close();
     shared = next;
     ctl.enabled = !next;
+    auto.reset();
     outside.reader.reset();
     painter.repaint();
     size();
@@ -283,8 +295,19 @@ function start(): void {
     (k) => {
       applyStyle(k);
       painter.repaint();
+      auto.reset();
     },
   );
+  buttons(
+    'quality',
+    QUALITY_NAMES,
+    () => st.quality,
+    (k) => {
+      st.quality = k;
+      auto.reset();
+    },
+  );
+  document.addEventListener('visibilitychange', () => auto.reset());
   $('sliders').replaceChildren(
     ...SLIDERS.map(([k, n, lo, hi]) => {
       const l = document.createElement('label');
@@ -389,6 +412,12 @@ function start(): void {
   });
   ro.observe($('stage'));
   size();
+  /** Choose the level for the next frame. `ms`: how long the last one took to come round. */
+  function choose(ms: number) {
+    // The picture without paint is cheap, so it stays sharp and says nothing about the painting's speed.
+    if (st.view === 'scene') setLevel(0);
+    else setLevel(st.quality === 'auto' ? auto.step(ms, painter.settling) : FIXED[st.quality]);
+  }
   function tick(dt: number) {
     if (shared) {
       if (!manual && shared.reshaped()) size();
@@ -426,6 +455,7 @@ function start(): void {
         painter.repaint();
       };
     button.disabled = manual = true;
+    setLevel(0);
     report.replaceChildren();
     try {
       const result = await speedTest([{ name: `Your window, ${st.style}`, split: true, setup }], {
@@ -482,6 +512,7 @@ function start(): void {
         painter.samples = samples;
         painter.skipHidden = skipHidden;
         painter.setSize(width, height);
+        setLevel(0);
         applyStyle(style);
         change();
         start();
@@ -534,6 +565,7 @@ function start(): void {
           one('dancers', 'Dabs', 'no stroke variety', () => (painter.p.variety = 0)),
           one('dancers', 'Dabs', 'half coverage', () => (painter.p.coverage = 0.5)),
           one('dancers', 'Dabs', 'half the pixels', () => painter.setSize(width * Math.SQRT1_2, height * Math.SQRT1_2)),
+          ...LEVELS.slice(1).map((_, i) => one('dancers', 'Dabs', `quality level ${LEVELS.length - 1 - i}`, () => setLevel(i + 1))),
           ...ready.map(({ k, scene }) =>
             timed(
               MODEL_NAMES[k],
@@ -580,16 +612,25 @@ function start(): void {
     arrived = 0; // the shared window's count when the counter last changed
   renderer.setAnimationLoop((t) => {
     if (manual) return;
-    const dt = Math.min(0.1, (t - last) / 1000 || 0.016);
+    const ms = t - last,
+      dt = Math.min(0.1, ms / 1000 || 0.016);
     last = t;
+    choose(ms);
     tick(dt);
-    acc += dt;
-    if (++n === 40) {
-      $('fps').textContent =
-        Math.round(n / acc) + ' frames a second at ' + renderer.domElement.width + ' × ' + renderer.domElement.height;
+    acc += ms / 1000;
+    // Slow devices would take long to reach 40 frames.
+    if (++n === 40 || acc > 2) {
+      const { pixels } = LEVELS[level],
+        across = (n: number) => Math.round(n * Math.sqrt(pixels));
+      $('fps').textContent = `${Math.round(n / acc)} frames a second at ${canvas.width} × ${canvas.height}.`;
+      if (st.view !== 'scene')
+        $('fps').textContent +=
+          ` Quality level ${LEVELS.length - level} of ${LEVELS.length}` +
+          (level ? `, painted at ${across(canvas.width)} × ${across(canvas.height)}` : '') +
+          '.';
       if (shared) {
         $('fps').textContent +=
-          `. ${Math.round(Math.max(0, shared.arrived - arrived) / acc)} new pictures a second arriving from the window`;
+          ` ${Math.round(Math.max(0, shared.arrived - arrived) / acc)} new pictures a second arriving from the window.`;
         arrived = shared.arrived;
       } else arrived = 0;
       n = acc = 0;
@@ -607,6 +648,9 @@ function start(): void {
         THREE,
         size,
         tick,
+        auto,
+        choose,
+        setLevel,
         pickScene,
         pickModel,
         sync,

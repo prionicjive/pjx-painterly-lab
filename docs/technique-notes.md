@@ -424,6 +424,36 @@ Frame time on the M5 laptop at 1718 x 1222, one run. "Before" is the run in "Che
 
 - Frames took 2% longer on average, and at most 5% (Valley). With runs at different times, part of that may be chance. Everything timed at its usual settings passes 60 fps.
 
+## Quality that follows the device
+
+28 December 2026. Five levels, and an automatic setting that moves between them to stay near 60 fps. Full quality (level 5) is identical to the version before, pixel for pixel (Dabs in Ballroom, Contour in Glass, Lamplit in Garden at size 0.6).
+
+| Level | Pixels painted | Brush | Coverage | Edge smoothing |
+|---|---|---|---|---|
+| 5 | 100% | x 1 | x 1 | 4x |
+| 4 | 70% | x 1 | x 1 | 4x |
+| 3 | 50% | x 1.15 | x 1 | 4x |
+| 2 | 35% | x 1.3 | x 0.95 | 4x |
+| 1 | 25% | x 1.5 | x 0.9 | 2x |
+
+- **Resolution goes first**, because paint hides it best. Paint relief and canvas texture are still worked out at full size, so the picture keeps its grain.
+- **Fewer strokes come next.** Part of the cost is per stroke, so resolution alone cannot halve a frame.
+- **The strokes stay when the level changes.** They live in the world, so a new resolution leaves them where they are. Size and number ease over 1 s. Surplus strokes dry off first, and only then does the pool shrink, because empty slots cost time too.
+- **Seen from the page, only frame spacing is known.** It works in every browser, but on a 60 Hz display it cannot show time to spare. So a better level is tried after 4 s of smooth frames, and each failed try doubles that wait, up to 4 minutes.
+- **If the lowest level is no faster, painting is not to blame** (a battery saver at 30 fps, a 50 Hz display, a scene that is slow by itself), and the better picture comes back.
+
+Ballroom and Valley in Dabs, 480 x 270, `tools/capture.mjs`, scene and camera moving.
+
+| Scene | Bare canvas, level 5 / 1 | Strokes, level 5 / 1 | Layers, level 5 / 1 | Follows, level 5 / 1 | Slide, level 5 / 1 | Usual slip, level 5 / 1 |
+|---|---|---|---|---|---|---|
+| Ballroom | 0.3 / 0.4% | 100,000 / 43,000 | 17.4 / 16.7 | 0.50 / 0.47 | 0.01 / 0.01 | 1.6 / 1.8° |
+| Valley | 0.2 / 0.2% | 105,000 / 45,000 | 18.5 / 17.3 | 0.53 / 0.39 | 0.01 / 0.00 | 2.1 / 1.0° |
+
+- Changing level with everything still, at 480 x 270, left no canvas bare (0.0%). The first frame after a change differs by 4.5-4.8 levels of 255 on average, mostly in sharpness, and later ones by 2 or less.
+- What the lowest level loses: outlines of objects get jagged, a wire fence in Garden mostly disappears, and the rim behind fast figures is wider. Faces hold up.
+- **No frame times yet.** The saving at each level has not been measured on any GPU, and nothing has been tried on a real phone. From the M5 timings above, a guess is 17% less time at level 4, 36% at 3, 51% at 2 and 62% at 1. `tools/quality.mjs` uses that guess to run the automatic setting against made-up devices. The speed test on the lab page now times each level.
+- In those made-up runs it settles within 2-10 s in most cases. Where a device sits between two levels, it tries the better one about six times in five minutes, for 1-3 s each.
+
 ## Ideas, not yet tried
 
 - Broader strokes with distance, so the background gives way to the subject.

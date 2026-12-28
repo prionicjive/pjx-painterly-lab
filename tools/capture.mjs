@@ -8,6 +8,7 @@
 //   node tools/capture.mjs --set variety=0 --out shots/alike
 //   node tools/capture.mjs --scenes dancers --size 0.6 --style Knife --width 1280 --height 720
 //   node tools/capture.mjs --given picture --out shots/picture
+//   node tools/capture.mjs --quality 1 --out shots/low        (5 = full, the default, 1 = lowest)
 //
 // `--given` hides the scene from the painter: `picture` leaves only the finished picture, `depth` adds its depth, and
 // `motion` adds both depth and motion. `scene`, the default, hides nothing.
@@ -38,6 +39,7 @@ const { values: arg } = parseArgs({
     set: { type: 'string', default: '' },
     view: { type: 'string', default: 'strokes' },
     given: { type: 'string', default: 'scene' },
+    quality: { type: 'string', default: '5' },
     width: { type: 'string', default: '640' },
     height: { type: 'string', default: '360' },
   },
@@ -50,41 +52,49 @@ mkdirSync(arg.out, { recursive: true });
 
 const server = await createServer({ root, logLevel: 'error', server: { port: 0, host: 'localhost' } });
 await server.listen();
-const browser = await chromium.launch({
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
-});
-
 async function capture(scene) {
-  const page = await browser.newPage({ viewport: { width: 900, height: 500 } });
-  page.setDefaultTimeout(600_000);
-  page.on('pageerror', (e) => console.error(scene, e.message));
-  page.on('console', (m) => m.type() === 'error' && /shader|WebGL/i.test(m.text()) && console.error(scene, m.text()));
-  await page.goto(`http://localhost:${server.httpServer.address().port}/`);
-  await page.waitForFunction(() => window.lab);
-  const result = await page.evaluate(measure, {
-    scene,
-    style: arg.style,
-    set: Object.fromEntries(arg.set.split(',').filter(Boolean).map((x) => [x.split('=')[0], +x.split('=')[1]])),
-    size: arg.size ? +arg.size : null,
-    view: arg.view,
-    given: arg.given,
-    width: +arg.width,
-    height: +arg.height,
+  // A browser of its own, because all pages of one share a single thread for WebGL.
+  const browser = await chromium.launch({
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   });
-  await page.close();
-  const { shots, ...numbers } = result;
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 500 } });
+    page.setDefaultTimeout(600_000);
+    page.on('pageerror', (e) => console.error(scene, e.message));
+    page.on('console', (m) => m.type() === 'error' && /shader|WebGL/i.test(m.text()) && console.error(scene, m.text()));
+    await page.goto(`http://localhost:${server.httpServer.address().port}/`);
+    await page.waitForFunction(() => window.lab);
+    return await page.evaluate(measure, {
+      scene,
+      style: arg.style,
+      set: Object.fromEntries(arg.set.split(',').filter(Boolean).map((x) => [x.split('=')[0], +x.split('=')[1]])),
+      size: arg.size ? +arg.size : null,
+      view: arg.view,
+      given: arg.given,
+      quality: +arg.quality,
+      width: +arg.width,
+      height: +arg.height,
+    });
+  } finally {
+    await browser.close();
+  }
+}
+
+async function captureAndSave(scene) {
+  const { shots, ...numbers } = await capture(scene);
   for (const [name, url] of Object.entries(shots))
     writeFileSync(`${arg.out}/${scene}-${name}.png`, Buffer.from(url.split(',')[1], 'base64'));
   console.log(JSON.stringify({ scene, ...numbers })); // as each finishes, since software rendering is slow
 }
 
 // Runs in the page.
-async function measure({ scene, style, size, set, view, given, width, height }) {
+async function measure({ scene, style, size, set, view, given, quality, width, height }) {
   const { lab } = window,
     { renderer, painter, camera, ctl, st, THREE } = lab;
   lab.hold(true);
   await new Promise((r) => setTimeout(r, 200)); // let the page's own resize settle first
   st.view = view;
+  lab.setLevel?.(5 - quality); // the page may have lowered it by itself, and an older checkout has none
   document.getElementById('style-' + style).click();
   // An older checkout has no ready-made models.
   if (lab.pickModel && document.getElementById('model-' + scene)) await lab.pickModel(scene);
@@ -338,8 +348,7 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
 }
 
 try {
-  await Promise.all(arg.scenes.split(',').map(capture));
+  await Promise.all(arg.scenes.split(',').map(captureAndSave));
 } finally {
-  await browser.close();
   await server.close();
 }

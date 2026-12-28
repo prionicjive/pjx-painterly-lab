@@ -23,6 +23,8 @@ Everything is in `src/painter.ts`. `Painter.render()` replaces `renderer.render(
 
 "Full" is 1.07 times the visible size on each side (`OVER`), so strokes can enter from outside the frame.
 
+`w` and `h` are the size of the painting, which is smaller than the visible picture when the quality is lowered. `mFinish` always runs at full size.
+
 ### Skipping buried paint
 
 About 17 strokes lie on each pixel in Dabs and 40 in Swirl, but only the last few show. A stroke's place in the pool sets its depth, later ones nearer. `mCore` draws the two broader brushes topmost first and writes depth only where the paint is fully solid. `mStroke` then paints in the usual order, and the depth test throws away everything below that before its shader runs. The picture is the same as without it, to within rounding.
@@ -103,6 +105,15 @@ Styles that use none of the first three, or `body`, compile without that code (`
 - **Pool size**: full coverage wants about four strokes per cell, and a cell is `(2 * spacing)^2` pixels. `SPARE` adds room because `mUpdate` lets a cell hold 1.6 times its share, and new strokes start only in empty slots. Change them together.
 - **Object ids** are per mesh. All copies in an `InstancedMesh` share one.
 
+## Quality
+
+`Painter.setQuality` takes a share of the pixels, a limit on smoothing, and multipliers for brush size and coverage. It never changes `p`, so styles and sliders mean the same at any level.
+
+- Sizes in `p` are in 800ths of the visible height, so a new resolution moves no stroke and the pool still fits. `setSize` copies the last paint into the new textures with `mKeep`, because `mUpdate` looks there for bare canvas.
+- Brush size and coverage ease to their new values over `SETTLE` (1 s). If fewer strokes are wanted, `keep` tells `mUpdate` which rows are about to go: strokes there dry off and none start. Then `fitPool` drops those rows. `painter.settling` is true until then, since frame times do not show the saving before that.
+
+`src/quality.ts` holds the five `LEVELS` and `AutoQuality`, which picks one from the time between frames. It knows nothing about the pages or scenes. Call its `reset` when what is painted changes.
+
 ## Using it elsewhere
 
 - Set `brushDirty = true` after changing `dry` or `square`. The other settings are live.
@@ -128,6 +139,7 @@ There is no sky: everything has id 1. The slow flow in quiet areas is fixed to t
 ## Measuring
 
 - `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most. `src/speed-report.ts` shows the results in the panel and copies them as Markdown.
+- `tools/quality.mjs` runs the automatic quality against made-up devices, in a second and without painting. Use it after changing `src/quality.ts`. `COST` in it is a guess until the levels are timed on real GPUs.
 - `tools/capture.mjs` paints fixed scenes in a headless browser, saves pictures, and prints coverage, stroke counts and the slide score. It counts `layers` with `skipHidden` at 0. It rewrites shader text to measure bare canvas, so it can break when the last lines of `mUnder` or `mStroke` change.
 
 ## The lab page

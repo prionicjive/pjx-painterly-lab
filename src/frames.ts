@@ -5,6 +5,7 @@ import { Blinkers, FrameReader, type Given } from './frame-reader';
 import { GpuTimer } from './gpu-timer';
 import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
 import { Painter, STYLE_NAMES, STYLES, type StyleName, type View } from './painter';
+import { AutoQuality, FIXED, firstLevel, LEVELS, QUALITY_NAMES, type QualityName } from './quality';
 import { dancers } from './scenes';
 import { showReport } from './speed-report';
 import { speedTest, type SpeedCase } from './speed-test';
@@ -40,9 +41,11 @@ function start(): void {
     test = dancers();
   painter.filter = blinkers.filter;
   painter.scale = test.scale;
+  const auto = new AutoQuality(firstLevel());
   let source: Outside | null = null,
     view: View = 'strokes',
     style: StyleName = 'Dabs',
+    quality: QualityName = 'auto',
     time = 0,
     manual = false;
 
@@ -89,6 +92,7 @@ function start(): void {
     source?.close();
     source = next;
     $('givenBox').hidden = !!next;
+    auto.reset();
     $('test').setAttribute('aria-pressed', String(!next));
     reader.reset();
     painter.repaint();
@@ -144,10 +148,16 @@ function start(): void {
     $<HTMLInputElement>('size').value = String(painter.p.size);
     painter.brushDirty = true;
     painter.repaint();
+    auto.reset();
   };
   pick('given', GIVEN, blinkers.given, setGiven);
   pick<View>('view', { strokes: 'Painted', scene: 'Original' }, 'strokes', (v) => (view = v));
   pick<StyleName>('style', STYLE_NAMES, style, setStyle);
+  pick<QualityName>('quality', QUALITY_NAMES, quality, (k) => {
+    quality = k;
+    auto.reset();
+  });
+  document.addEventListener('visibilitychange', () => auto.reset());
   $<HTMLInputElement>('size').value = String(painter.p.size);
   $<HTMLInputElement>('size').oninput = (e) => (painter.p.size = +(e.target as HTMLInputElement).value);
   $('full').onclick = () => void $('stage').requestFullscreen();
@@ -161,6 +171,7 @@ function start(): void {
       shared = source, // time this if there is one, with the brush as it is; otherwise the test scene
       kept = { view, style, given: blinkers.given, size: painter.p.size };
     button.disabled = manual = true;
+    painter.setQuality(LEVELS[0]);
     report.replaceChildren();
     const one = (name: string, change: () => void): SpeedCase => ({
       name,
@@ -242,7 +253,8 @@ function start(): void {
     painted = 0,
     arrived = 0; // the source's count when the live counter last changed
   renderer.setAnimationLoop((t) => {
-    const dt = Math.min(0.1, (t - last) / 1000 || 0.016);
+    const ms = t - last,
+      dt = Math.min(0.1, ms / 1000 || 0.016);
     last = t;
     if (manual) {
       since = t;
@@ -250,13 +262,16 @@ function start(): void {
       arrived = source?.arrived ?? 0;
       return;
     }
+    // The picture without paint is cheap, so it stays sharp and says nothing about the painting's speed.
+    const level = view === 'scene' ? 0 : quality === 'auto' ? auto.step(ms, painter.settling) : FIXED[quality];
+    painter.setQuality(LEVELS[level]);
     tick(dt);
     painted++;
     if (t - since < 1000) return;
     const rate = (n: number) => Math.round((n * 1000) / (t - since));
     $('rate').textContent =
       (source?.video ? `${rate(Math.max(0, source.arrived - arrived))} new pictures a second arriving. ` : '') +
-      `Painting ${rate(painted)} times a second.`;
+      `Painting ${rate(painted)} times a second, at quality level ${LEVELS.length - level} of ${LEVELS.length}.`;
     since = t;
     painted = 0;
     arrived = source?.arrived ?? 0;
