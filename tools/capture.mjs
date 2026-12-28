@@ -19,6 +19,7 @@
 //   bare      share of the picture where strokes cover less than half, in the last frame and the worst of eight
 //   slide     0 = paint texture moves with the surface, 1 = it stays put on the screen
 //   follows   how closely the paint on a surface matches itself four frames earlier, 1 = unchanged
+//   turning   slide and follows again, while the camera turns on the spot instead of swinging round the scene
 //   motion    with `--given picture` or `depth`: how far the motion found is from the truth, in pixels
 //   slip      how far strokes on moving, rigid parts point from where the surface carried them, in degrees after 1/6 s:
 //             the median, the worst tenth, and the share that swapped ends. The camera is still. Ballroom shows it best.
@@ -64,7 +65,12 @@ async function capture(scene) {
   const result = await page.evaluate(measure, {
     scene,
     style: arg.style,
-    set: Object.fromEntries(arg.set.split(',').filter(Boolean).map((x) => [x.split('=')[0], +x.split('=')[1]])),
+    set: Object.fromEntries(
+      arg.set
+        .split(',')
+        .filter(Boolean)
+        .map((x) => [x.split('=')[0], +x.split('=')[1]]),
+    ),
     size: arg.size ? +arg.size : null,
     view: arg.view,
     given: arg.given,
@@ -216,39 +222,44 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
     view3.elements[5] /= 1.07;
     return { w, h, detail, pos: read(painter.gRT), VP: view3.multiply(camera.matrixWorldInverse) };
   };
-  lab.tick(1 / 24);
-  const a = snapshot();
-  for (let i = 0; i < 4; i++) {
-    camera.position.sub(ctl.target).applyAxisAngle(camera.up, 0.015).add(ctl.target);
+  const swing = (move) => {
     lab.tick(1 / 24);
-  }
-  const b = snapshot(),
-    v = new THREE.Vector3(),
-    corr = [0, 0, 0, 0]; // with surface: ab, aa; fixed on screen: ab, aa
-  let bb = 0;
-  for (let y = 0; y < b.h; y++)
-    for (let x = 0; x < b.w; x++) {
-      const i = y * b.w + x;
-      if (b.pos[i * 4 + 3] < 0.5) continue;
-      v.fromArray(b.pos, i * 4);
-      const near = v.distanceTo(camera.position) * 0.01;
-      const s = v.clone().applyMatrix4(a.VP),
-        ax = Math.floor((s.x * 0.5 + 0.5) * a.w),
-        ay = Math.floor((s.y * 0.5 + 0.5) * a.h),
-        j = ay * a.w + ax;
-      if (ax < 0 || ay < 0 || ax >= a.w || ay >= a.h || Math.hypot(ax - x, ay - y) < 4) continue;
-      if (v.distanceTo(new THREE.Vector3().fromArray(a.pos, j * 4)) > near) continue; // was hidden before
-      const d = b.detail[i];
-      corr[0] += d * a.detail[j];
-      corr[1] += a.detail[j] ** 2;
-      corr[2] += d * a.detail[i];
-      corr[3] += a.detail[i] ** 2;
-      bb += d * d;
+    const a = snapshot();
+    for (let i = 0; i < 4; i++) {
+      move();
+      lab.tick(1 / 24);
     }
-  const surface = Math.max(0, corr[0] / Math.sqrt(corr[1] * bb)),
-    screen = Math.max(0, corr[2] / Math.sqrt(corr[3] * bb));
-  out.slide = +(screen / (screen + surface)).toFixed(2);
-  out.follows = +surface.toFixed(2);
+    const b = snapshot(),
+      v = new THREE.Vector3(),
+      corr = [0, 0, 0, 0]; // with surface: ab, aa; fixed on screen: ab, aa
+    let bb = 0;
+    for (let y = 0; y < b.h; y++)
+      for (let x = 0; x < b.w; x++) {
+        const i = y * b.w + x;
+        if (b.pos[i * 4 + 3] < 0.5) continue;
+        v.fromArray(b.pos, i * 4);
+        const near = v.distanceTo(camera.position) * 0.01;
+        const s = v.clone().applyMatrix4(a.VP),
+          ax = Math.floor((s.x * 0.5 + 0.5) * a.w),
+          ay = Math.floor((s.y * 0.5 + 0.5) * a.h),
+          j = ay * a.w + ax;
+        if (ax < 0 || ay < 0 || ax >= a.w || ay >= a.h || Math.hypot(ax - x, ay - y) < 4) continue;
+        if (v.distanceTo(new THREE.Vector3().fromArray(a.pos, j * 4)) > near) continue; // was hidden before
+        const d = b.detail[i];
+        corr[0] += d * a.detail[j];
+        corr[1] += a.detail[j] ** 2;
+        corr[2] += d * a.detail[i];
+        corr[3] += a.detail[i] ** 2;
+        bb += d * d;
+      }
+    const surface = Math.max(0, corr[0] / Math.sqrt(corr[1] * bb)),
+      screen = Math.max(0, corr[2] / Math.sqrt(corr[3] * bb));
+    return { slide: +(screen / (screen + surface)).toFixed(2), follows: +surface.toFixed(2) };
+  };
+  Object.assign(
+    out,
+    swing(() => camera.position.sub(ctl.target).applyAxisAngle(camera.up, 0.015).add(ctl.target)),
+  );
 
   // Slip: let the scene move under a still camera, and see whether each stroke turned as its surface did.
   if (view === 'strokes') {
@@ -334,6 +345,10 @@ async function measure({ scene, style, size, set, view, given, width, height }) 
     if (off.length)
       out.slip = `${off[off.length >> 1].toFixed(1)} worst tenth ${off[Math.floor(off.length * 0.9)].toFixed(1)} swapped ${((swapped / off.length) * 100).toFixed(1)}%`;
   }
+
+  // The same while the camera turns on the spot, as in a first-person game.
+  st.play = false;
+  out.turning = swing(() => ctl.target.sub(camera.position).applyAxisAngle(camera.up, 0.02).add(camera.position));
   return out;
 }
 
