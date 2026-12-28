@@ -729,7 +729,7 @@ The same laptop and size, later that day, two minutes apart, one run each. "Befo
 
 ## Small brushes, second round
 
-28 December 2026. Dabs at size 0.6 took 15.8 ms on the M5 laptop. Halving the pixels only brings that to 12.0, so much of the cost does not depend on resolution. **Frame time after these changes has not been measured yet**, and neither has how much each one gives.
+28 December 2026. Dabs at size 0.6 took 15.8 ms on the M5 laptop. Halving the pixels only brings that to 12.0, so much of the cost does not depend on resolution. It now takes 14.4. How much each change gives was not measured.
 
 - **Strokes go to the GPU in rows of 256.** Each stroke used to be an instance of its own with 4 to 18 corners, and GPUs are known to handle such small instances poorly. The strokes are also counted this way. The picture is identical, byte for byte.
 - **Fewer corners.** The medium brush made up almost half of all corners at size 0.6, because it is drawn twice and in 4 pieces. Strokes up to 24 px long (in 800ths of the height) now bend in 2 pieces, not 4. That is the medium brush at size 0.6 and the fine one at size 1.
@@ -758,6 +758,40 @@ Ballroom in Dabs at 800 x 450. "Shaded" is how many strokes run for each pixel i
 
 - In a still of Ballroom at size 0.6, 8% of the pixels differ by more than 8 levels of 255 and 0.9% by more than 24. That is individual bristles and stroke edges. The average color is the same, and side by side they look alike.
 - Tried and dropped: half as many medium strokes where fine ones cover them. It removed only a tenth of the medium strokes.
+
+Frame time on the M5 laptop at 1718 x 1222, two minutes apart, one run each. The results were not labeled, so which is which comes from the order in which they were pasted. Ballroom and Dabs unless noted. Not timed on the RTX 4080.
+
+| Whole frame, ms (frames a second) | Before | After |
+|---|---|---|
+| Size 0.6 | 15.9 (63) | 14.4 (69) |
+| Size 0.6, half the pixels | 12.2 (82) | 10.6 (95) |
+| Size 0.6, buried paint drawn too | 18.0 (55) | 15.8 (63) |
+| Size 1 | 11.3 (89) | 10.3 (97) |
+| Size 1, again at the end | 11.3 (89) | 10.4 (96) |
+| Swirl | 15.1 (66) | 14.2 (70) |
+| Sunlit | 11.5 (87) | 10.2 (98) |
+| Blocks | 8.3 (120) | 8.1 (123) |
+| Contour | 14.5 (69) | 13.4 (75) |
+| Lamplit | 12.0 (83) | 11.1 (90) |
+| With effects | 11.6 (86) | 10.9 (92) |
+| Not painted | 2.0 (500) | 1.9 (526) |
+| Tabletop | 10.0 (100) | 9.1 (109) |
+| Valley | 9.6 (104) | 8.8 (114) |
+| Garden | 11.8 (85) | 10.8 (92) |
+| Glass | 12.0 (84) | 10.7 (93) |
+| Campfire | 10.5 (95) | 9.4 (106) |
+| Studio | 10.2 (98) | 9.3 (108) |
+| Portrait | 8.4 (119) | 7.8 (129) |
+| Knight | 9.7 (103) | 8.9 (112) |
+| Flowers | 10.1 (99) | 9.3 (107) |
+| Chess | 12.7 (79) | 11.8 (85) |
+| Tokyo | 11.7 (85) | 10.7 (94) |
+| Lantern | 8.0 (125) | 7.5 (133) |
+
+- Size 0.6 takes 9% less time. That is back to where it was before the overnight work (14.4 ms).
+- At their usual settings, scenes, styles and models take 8% less on average, from 2% less (Blocks) to 11% less (Sunlit, Glass). The unpainted scene took 5% less, or 0.1 ms, which is as fine as these numbers go.
+- Swirl still has the least to spare, now at 70 fps. Size 0.6 runs at 69.
+- The quality levels are faster too: 8.5, 6.2, 4.7 and 3.6 ms at levels 4 to 1, against 9.3, 7.1, 5.4 and 3.9.
 
 ## Ideas, not yet tried
 
