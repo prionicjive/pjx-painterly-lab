@@ -84,7 +84,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 | Picture only | 0.10 / 0.07 | 0.11 / 0.44 | 0.23 / 0.00 | 6.0° / 18.3° |
 
 - A still looks nearly the same from the picture alone. Colour edges are enough to steer strokes and choose brushes. The canvas stays covered (0.1-0.3% bare).
-- Motion is what is missed. Without it, the painter has to guess motion by comparing pictures, and plain areas (walls, a tabletop, water) give it nothing to compare. The paint there slips.
+- (Improved since: see "Steadier paint from a finished picture".) Motion is what is missed. Without it, the painter has to guess motion by comparing pictures, and plain areas (walls, a tabletop, water) give it nothing to compare. The paint there slips.
 - The guess was typically 0.2-0.5 pixels a frame off, and 0.8-1.5 in the worst tenth, where the true motion was typically 0.7-1.1. These scenes are nearly untextured, so they are hard cases for it.
 - Depth without motion does not help. A game that hands over motion vectors gets most of the way to the full scene.
 - Strokes turn with their surface only when motion is supplied. Reading the turn from guessed motion made slip worse (7.5° against 6.0°).
@@ -92,6 +92,44 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - A real game works: 190 frames of FreeDoom, painted from its screen alone. The score bar and weapon get painted too, and small text becomes unreadable.
 - Frame time on the RTX 4080, Taylor's own game window (2416 x 1440, painted at 1794 x 1069), Dabs: 2.0 ms. By pass: read picture 0.42 (finding the motion), flow 0.09, update strokes 0.11, draw strokes 1.26, finish 0.02. So it costs about the same as painting a scene, whose surface pass (0.1-0.35 ms) is replaced by reading the picture. The search stops early on pictures that hardly change, so fast motion may cost slightly more.
 - That is painting alone. Capturing a window through the browser adds a delay and a frame-rate limit, which have not been measured.
+
+## Steadier paint from a finished picture
+
+28 December 2026. "Painting from a finished picture" found that paint slips on plain walls and floors, because they show no motion. The painter now also works out how the view moves as a whole, and uses that where a spot shows nothing better.
+
+- **How.** Eight numbers describe how any flat surface moves as the camera turns and travels, and how everything moves when it only turns. They are fitted to the firm matches of the coarse-to-fine search, three times over as it gets finer. Matches that disagree, such as people walking, count for little.
+- **Fast turns.** The last frame's answer is the starting point. If shifting the whole picture by one of 561 steps fits clearly better, that is used instead.
+- **Score bars.** Anything fixed to the screen votes for "no move" and used to spoil the fit. It is now left out, unless most of the picture is still.
+- **Choosing.** At the end, each spot takes the whole view's move if that explains the picture as well as its own match does.
+
+How far the motion found is from the truth, in pixels a frame, at 800 x 450. "Plain" is only the places with almost nothing to see in a 13-pixel window. "Moves" is the usual true motion. The scenes are Tabletop, Valley, Ballroom, Garden and Studio. FreeDoom's true motion comes from its own depth and camera position, so it is less exact.
+
+| | Moves | All, before / after | Plain, before / after |
+|---|---|---|---|
+| Camera turns on the spot, five scenes | 13.3 | 0.61 / 0.13 | 1.78 / 0.09 |
+| Camera swings round the scene, five scenes | 1.9 | 0.67 / 0.49 | 1.15 / 0.81 |
+| Camera walks forward, five scenes | 4.5 | 1.14 / 0.74 | 3.39 / 1.19 |
+| FreeDoom, fast turn | 20.5 | 1.10 / 0.47 | 9.88 / 0.57 |
+| FreeDoom, walking | 6.5 | 0.82 / 0.68 | 2.93 / 1.22 |
+| FreeDoom, side-stepping by a wall | 1.8 | 0.53 / 0.47 | 0.78 / 0.64 |
+| FreeDoom, all at once | 8.4 | 1.41 / 1.35 | 6.81 / 4.73 |
+
+The painted result, from the picture alone, Dabs, 480 x 270, `tools/capture.mjs --given picture`. "Follows" is as above: 1 = the paint on a surface is unchanged four frames later. "Turning" is new: the camera turns on the spot, as in a first-person game.
+
+| Scene | Turning, follows before / after | Swinging, follows before / after | Bare canvas, before / after | Layers, before / after |
+|---|---|---|---|---|
+| Tabletop | 0.16 / 0.51 | 0.14 / 0.22 | 0.0 / 0.2% | 16.3 / 16.8 |
+| Valley | 0.32 / 0.56 | 0.24 / 0.21 | 0.2 / 0.2% | 18.6 / 18.6 |
+| Ballroom | 0.23 / 0.49 | 0.10 / 0.13 | 0.3 / 0.4% | 18.1 / 17.9 |
+| Garden | 0.14 / 0.48 | 0.04 / 0.15 | 0.0 / 0.0% | 17.7 / 17.7 |
+| Studio | 0.32 / 0.50 | 0.27 / 0.28 | 0.0 / 0.0% | 18.3 / 18.3 |
+
+- With depth and true motion supplied, "turning" scored 0.40 in Tabletop, 0.34 in Valley and 0.44 in Ballroom. So when the camera only turns, guessed motion is now as good for the paint as motion handed over by a game.
+- In longer clips at 800 x 450 (75 frames), follows went from 0.13 to 0.31 when panning across Ballroom, and from 0.11 to 0.14 when walking and turning through FreeDoom.
+- **What is left is walking and circling.** Near things then move differently from far ones, and one set of numbers cannot describe both. Valley got slightly worse when swinging round it.
+- Tried and dropped: a second set of numbers fitted to whatever the first does not explain, such as a floor beside a wall. Each spot picked between them from its neighbors. It was no better on any clip.
+- Tried and dropped: pulling every match towards the whole view's move. When the first fit was poor, it kept confirming itself.
+- **Frame time is not measured.** The search gains 14 very small passes and one at its finest size (up to about 300 pixels high). The speed test on `frames.html` shows them under "Read picture", which was 0.42 ms on the RTX 4080 before. Painting a scene does not use any of this.
 
 ## Frame time
 
@@ -514,6 +552,22 @@ What stays unfixed:
 - **Frame time has not been measured.** Scenes with ordinary materials do slightly more work on the processor for each object. Borrowed shaders and transparent canvases add work on the GPU.
 
 `tools/package-check.mjs` passes with three.js 0.180 and 0.188, now also with an orthographic camera, a transparent canvas and custom shaders. Colors there match the unpainted scene within 1 level. 0.184 was not run again.
+
+## Unfamiliar scenes and shared windows together
+
+28 December 2026. Found when "Unfamiliar scenes" and "Steadier paint from a finished picture" were first run together. One of the new rules for scenes keeps a stroke in place when the surface under it has moved in a way that three.js does not know. A finished picture is a flat sheet, where every place counts as right, so strokes that should have gone stuck to the screen. Canvas showed through in patches on plain walls and ceilings. The rule now applies to 3D scenes only.
+
+FreeDoom, walking, 30 pictures from the screen alone, Dabs, 640 x 360. "Color" is how far the painting is from the picture, in levels of 255, and "far off" is the share of the picture more than 30 levels away. Both are measured at 160 x 90.
+
+| | Color | Far off |
+|---|---|---|
+| Steadier paint alone | 6.19 | 0.45% |
+| Unfamiliar scenes alone | 6.32 | 0.60% |
+| Both, before the fix | 6.39 | 0.54% |
+| Both, after the fix | 6.19 | 0.45% |
+
+- After the fix the numbers equal those of steadier paint alone, frame by frame. 3D scenes are identical with and without it, pixel for pixel (Dabs in Ballroom, Contour in Garden).
+- The lowest quality level does as well on the same footage: 6.24 and 0.49%. Changing level every 8 pictures gives 6.28 and 0.47%.
 
 ## Pages that draw in several steps
 

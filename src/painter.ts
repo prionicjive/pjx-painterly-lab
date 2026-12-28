@@ -497,7 +497,8 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-
    if(e0<=e1){D=s.D;s1=s;e1=e0;}
    if(mark&&e1>=tol){for(int i=0;i<9;i++){S o=surf(q1+(vec2(i%3,i/3)-1.)/res);float e=o.id<.5?1e9:distance(o.P-o.D,P);if(e<e1){e1=e;s1=o;D=o.D;}}}   // it may be missing from this pixel only
    // Moved in a way that three.js does not tell, as by a scene's own shader, or its parts change places: stay on what is here now.
-   if(e1>=tol&&s.id>.5&&dot(s.D,s.D)>0.&&distance(s.P,P)<tol){D=vec3(0.);s1=s;s1.bends=true;e1=distance(s.P,P);}
+   // Not for a finished picture: that is a flat sheet, where the place is always right, so lost strokes would stick to the screen.
+   if(byColour<=0.&&e1>=tol&&s.id>.5&&dot(s.D,s.D)>0.&&distance(s.P,P)<tol){D=vec3(0.);s1=s;s1.bends=true;e1=distance(s.P,P);}
    if(e1<tol){ok=true;now=s1;P+=D;if(dot(D,D)>0.||s1.bends)P-=s1.N*dot(P-s1.P,s1.N);}
    vec3 r=proj(P);q=r.xy;if(r.z<=0.)q=vec2(-9.);}
   if(any(lessThan(q,vec2(-.03)))||any(greaterThan(q,vec2(1.03))))life=0.;

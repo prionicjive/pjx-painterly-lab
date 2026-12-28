@@ -7,7 +7,7 @@ import { registerHooks } from 'node:module';
 // Only the numbers in painter.ts matter here, and it needs a browser to load.
 registerHooks({
   resolve: (name, context, next) =>
-    name === './painter'
+    name === './painter.js'
       ? { url: 'data:text/javascript,export const FULL_QUALITY={pixels:1,samples:4,broader:1,coverage:1}', shortCircuit: true }
       : next(name, context),
 });
