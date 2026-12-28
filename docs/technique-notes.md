@@ -265,7 +265,7 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 - Ink that loses its surface now goes at once. When it faded like other paint, the knight's swinging sword left dark specks on the sky.
 - Lines are left off hairline cracks, such as the gaps between floor tiles, and where a shape is only a few strokes thick. The tiny daisies in Tabletop still fill mostly with ink.
 - Layers, stroke counts, slide, follows and slip did not change. Dabs and Blocks are identical, pixel for pixel.
-- Not timed on a real GPU. Contour now works out its fine strokes twice and does more searching, so it should be somewhat slower. The other styles do not pay for it.
+- Frame time on the M5 laptop, Ballroom at 1718 x 1222, one run each: Contour went from 11.9 ms (84 fps) to 12.9 (78), about 8%, because it works out its fine strokes twice and searches more. The other styles in Ballroom stayed within about 1%. Not timed on the RTX 4080.
 
 ## Ideas, not yet tried
 
