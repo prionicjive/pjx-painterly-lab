@@ -157,6 +157,7 @@ On a CPU renderer, which only counts the arithmetic, the first round took about 
 | Swinging, follows: Tabletop / Valley / Ballroom | 0.22 / 0.21 / 0.13 | 0.22 / 0.19 / 0.11 | 0.26 / 0.19 / 0.12 |
 
 - The clips are 482 pixels high with the margin, where the finest level went from 241 to 170. How well it holds on a full-size window was not measured.
+- With the renderer as of 28 December, evening, run together at 480 x 270, where the finest level went from 289 to 170: turning, follows went from 0.58 to 0.56 in Valley and from 0.51 to 0.49 in Ballroom; swinging, from 0.19 to 0.20 and from 0.09 to 0.11. The motion error in Ballroom rose from 0.38 to 0.44 px.
 - A lower level still is worse: at 145 the FreeDoom errors are 0.90 / 6.77, and at 120 they are 1.09 / 10.89.
 - Tried and dropped: making the same cuts one level coarser too. The worst tenth on plain places got about 17% worse.
 
