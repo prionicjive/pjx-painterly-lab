@@ -38,6 +38,8 @@ const NAMES: Record<SceneName, string> = {
   campfire: 'Campfire',
   studio: 'Studio',
 };
+/** Small pictures for the menu, in public/thumbs. */
+const thumb = (k: string) => `/thumbs/${k}.jpg`;
 const SLIDERS: [SliderKey, string, number, number][] = [
   ['size', 'Brush size', 0.6, 2.5],
   ['length', 'Stroke length', 0.4, 2.6],
@@ -90,6 +92,7 @@ function start(): void {
   let cur: LabScene,
     shared: Outside | null = null, // a window being painted instead of `cur`
     manual = false, // true while a test drives the frames
+    ownName = '', // the file being shown, when it is not one of the scenes or models
     asked = 0, // counts requests, so that a slow download cannot replace a later choice
     time = 0,
     spin = 1,
@@ -134,7 +137,10 @@ function start(): void {
         sync();
       });
       if (mine !== asked) next?.close();
-      else if (next) setShared(next);
+      else if (next) {
+        setShared(next);
+        openMenu(false);
+      }
     } catch (e) {
       if (mine === asked) say('Could not share that window. ' + (e as Error).message);
     }
@@ -190,6 +196,8 @@ function start(): void {
         show(d);
       }
       st.scene = '';
+      ownName = file.name;
+      openMenu(false);
       sync();
     } catch (e) {
       if (mine !== asked) return;
@@ -239,6 +247,30 @@ function start(): void {
   const onShow = () => (shared ? '' : st.scene);
   buttons('scene', NAMES, onShow, pickScene);
   buttons('model', MODEL_NAMES, onShow, (k) => void pickModel(k));
+  for (const b of document.querySelectorAll('.thumbs button'))
+    b.prepend(Object.assign(new Image(), { loading: 'lazy', alt: '', src: thumb(b.id.split('-')[1]) }));
+
+  const menu = $('menu'),
+    now = $('now');
+  /** `refocus` returns the keyboard to the button that opened the menu. */
+  function openMenu(open: boolean, refocus = false) {
+    if (menu.hidden === !open) return;
+    menu.hidden = !open;
+    now.setAttribute('aria-expanded', String(open));
+    if (open) (menu.querySelector<HTMLElement>('.thumbs [aria-pressed=true]') ?? $('scene-tabletop')).focus();
+    else if (refocus) now.focus();
+  }
+  now.onclick = () => openMenu(menu.hidden === true);
+  $('done').onclick = () => openMenu(false, true);
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') openMenu(false, menu.contains(document.activeElement));
+  });
+  // On a wide page the menu lies over the painting, so reaching for the painting closes it. On a phone it does not.
+  canvas.addEventListener('pointerdown', () => {
+    if (!matchMedia('(max-width: 700px)').matches) openMenu(false);
+  });
+  // Phone browsers cannot share a window.
+  $('share').hidden = $('shareNote').hidden = !navigator.mediaDevices?.getDisplayMedia;
   const applyStyle = (k: StyleName) => {
     st.style = k;
     Object.assign(painter.p, STYLES[k], { repaint: 0 });
@@ -311,8 +343,16 @@ function start(): void {
     synced.forEach((x) => x.sync());
     $('drift').setAttribute('aria-pressed', String(st.drift));
     $('play').setAttribute('aria-pressed', String(st.play));
-    $('credit').textContent = CREDITS[onShow() as ModelName] ?? '';
-    $('share').textContent = shared ? 'Stop painting the window' : 'Paint a window or screen';
+    const k = onShow(),
+      name = shared ? 'Shared window' : (NAMES[k as SceneName] ?? MODEL_NAMES[k as ModelName] ?? ownName);
+    $('nowName').textContent = name;
+    $('nowKind').textContent = k in NAMES ? 'Scene' : k in MODEL_NAMES ? 'Model' : shared ? 'Live' : 'Your file';
+    $('now').setAttribute('aria-label', 'Choose a scene or model. Showing: ' + name);
+    const pic = $<HTMLImageElement>('nowThumb');
+    pic.hidden = !k;
+    if (k) pic.src = thumb(k);
+    $('credit').textContent = CREDITS[k as ModelName] ?? '';
+    $('share').textContent = shared ? 'Stop painting the window' : 'Paint a window';
     $('share').setAttribute('aria-pressed', String(!!shared));
     $<HTMLButtonElement>('drift').disabled = $<HTMLButtonElement>('play').disabled = !!shared;
     const c = st.view === 'compare';
