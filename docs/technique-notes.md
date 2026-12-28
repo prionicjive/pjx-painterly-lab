@@ -517,7 +517,7 @@ Frame time on the M5 laptop, Ballroom in Dabs at 1718 x 1222, one run, with all 
 | 2 | 5.3 (190) | 53% |
 | 1 | 3.9 (257) | 65% |
 
-- On a real phone, Taylor's Pixel 10a, the live site feels good and stays at level 5. That is how it felt: frame times on phones have not been measured.
+- Not tried on a real phone, where the scene, pixels and strokes may weigh differently.
 - In the same run, Dabs at size 0.6 took 17.2 ms (58 fps), just short of 60. Auto only steps in below about 52 fps, so it leaves that alone.
 
 ## In other projects
