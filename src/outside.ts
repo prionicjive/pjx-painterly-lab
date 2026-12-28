@@ -108,13 +108,12 @@ export class OutsidePainter {
     this.plain.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.sheet));
   }
 
-  /** `always`: look for motion even if the picture is not new, so a speed test times the whole job. */
-  paint(from: Outside, dt: number, view: View, split = 0.5, always = false): void {
-    const fresh = from.fresh || always,
-      { r, painter: p } = this;
+  /** `look`: whether to look for motion. By default only in a new picture. A speed test sets it, to time the whole job. */
+  paint(from: Outside, dt: number, view: View, split = 0.5, look = from.fresh): void {
+    const { r, painter: p } = this;
     from.fresh = false;
     if (view !== 'scene') {
-      p.paintFrame(this.reader.read({ picture: from.texture, fresh }, p.w, p.h), dt, view, split);
+      p.paintFrame(this.reader.read({ picture: from.texture, fresh: look }, p.w, p.h), dt, view, split);
       return;
     }
     const kept = r.outputColorSpace;

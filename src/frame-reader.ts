@@ -27,6 +27,7 @@ export interface Capture {
 }
 
 const FAR = 1e4;
+const SEARCHED = 170; // how many pixels high the finest level of the motion search is. At 145, fast turns come out worse
 
 // The move of the view as a whole. Eight numbers describe how any flat surface moves as the camera turns and
 // travels, and how everything moves when it only turns. Plain walls, floors and sky show no move of their own, so there
@@ -36,21 +37,26 @@ vec2 spot(vec2 q){return (q-.5)*2.*vec2(res.x/res.y,1.);}
 vec2 whole(vec2 q){vec4 a=texelFetch(view,ivec2(0),0),b=texelFetch(view,ivec2(1,0),0);vec2 p=spot(q);
  return vec2(a.x+a.y*p.x+a.z*p.y,a.w+b.x*p.x+b.y*p.y)+p*dot(b.zw,p);}
 `;
+// Adds up what `KEPT` found, below: misfit, places compared, places that stayed put, places seen.
+const TOTAL = `uniform sampler2D kept;vec4 total(){vec4 t=vec4(0.);for(int i=0;i<24;i++)t+=texelFetch(kept,ivec2(i,0),0);return t;}
+float fit(vec4 t){return t.y<.4*(t.w-t.z)||t.y<8.?1.:t.x/t.y;}
+`;
 const FIT_ROWS = 18; // each adds up two rows of 64 places, so that no pixel has too much to do
 // Adds up the equations for those eight numbers: 36 for the matrix and 8 for the right-hand side, four to a pixel.
 // Matches count by how firmly the picture fixes them, and less the further they are from the last answer, so that
 // things moving on their own drop out. Matches that stayed put, unless most did, must agree far more closely: they are
 // often a score bar.
-const ADD_UP = `uniform sampler2D firm,move,fits;uniform vec2 res;uniform float near;
+const ADD_UP = `uniform sampler2D firm,move;uniform vec2 res;uniform float near;
 ${WHOLE}
-void main(){bool most=texelFetch(fits,ivec2(0),0).g>.5;int first=int(gl_FragCoord.x)*4,at[4],to[4];
+${TOTAL}
+void main(){vec4 t=total();bool most=t.z>.5*t.w;int first=int(gl_FragCoord.x)*4,at[4],to[4];
  for(int k=0;k<4;k++){int n=first+k,i=0;if(n>35){at[k]=n-36;to[k]=-1;continue;}for(;n>=8-i;i++)n-=8-i;at[k]=i;to[k]=i+n;}
  vec4 sum=vec4(0.);
  for(int y=0;y<2;y++)for(int x=0;x<64;x++){vec2 q=vec2(float(x)+.5,floor(gl_FragCoord.y)*2.+float(y)+.5)/vec2(64.,${FIT_ROWS * 2}.);
   q=(q-.5)/float(${OVER})+.5;        // the margin may be a mirror image, which moves the wrong way
-  vec3 h=textureLod(firm,q,0.).xyz;float t=h.x+h.y;if(t<1e-5)continue;
+  vec3 h=textureLod(firm,q,0.).xyz;float g=h.x+h.y;if(g<1e-5)continue;
   vec2 d=textureLod(move,q,0.).xy,p=spot(q),e=d-whole(q);
-  float off=(most||dot(d,d)>.06?1.:100.)*(h.x*e.x*e.x+2.*h.z*e.x*e.y+h.y*e.y*e.y)/t/(near*near);h*=1./((t+.03)*(1.+off)*(1.+off));
+  float off=(most||dot(d,d)>.06?1.:100.)*(h.x*e.x*e.x+2.*h.z*e.x*e.y+h.y*e.y*e.y)/g/(near*near);h*=1./((g+.03)*(1.+off)*(1.+off));
   float u[8]=float[8](1.,p.x,p.y,0.,0.,0.,p.x*p.x,p.x*p.y),v[8]=float[8](0.,0.,0.,1.,p.x,p.y,p.x*p.y,p.y*p.y);
   vec2 hd=vec2(h.x*d.x+h.z*d.y,h.z*d.x+h.y*d.y);
   for(int k=0;k<4;k++){int i=at[k],j=to[k];
@@ -69,50 +75,63 @@ void main(){float n[44];for(int c=0;c<11;c++){vec4 s=vec4(0.);for(int y=0;y<${FI
  o0=gl_FragCoord.x<1.?vec4(b[0],b[1],b[2],b[3]):vec4(b[4],b[5],b[6],b[7]);}`;
 
 // After a sudden turn the last frame's answer is no help, and the search below can lose its way. So first try shifting
-// the whole picture by many steps, and note how badly each fits (red). The extra column tries the last answer. Things
-// fixed to the screen, such as a score bar, would always vote for no move, so they are left out and counted (green).
+// the whole picture by many steps, and note how badly each fits. That is a lot of work, so it is left out while the last answer still
+// fits. Things fixed to the screen, such as a score bar, would always vote for no move, so they are left out and counted.
 const SHIFTS = [16, 8] as const; // steps to each side, across and up
 const STEP = 1 / 60; // of the picture's height
 const BEND = 1 / 3; // a turning camera moves the sides more than the middle. This suits a view about 60 degrees high
-const SHIFT = `uniform sampler2D now,was;uniform vec2 res;uniform float lod;
-${WHOLE}
-void main(){float lap=exp2(lod);vec2 c=floor(gl_FragCoord.xy),n=vec2(${SHIFTS}.);bool kept=c.x>2.*n.x;vec2 d=(c-n)*res.y*${STEP};float s=0.,W=0.,held=0.,seen=0.;
- for(int y=0;y<24;y++)for(int x=0;x<42;x++){vec2 q=((vec2(x,y)+.5)/vec2(42.,24.)-.5)/float(${OVER})+.5,p=spot(q),b=q-(kept?whole(q):d+p*dot(d,p)*${BEND.toFixed(4)})/res;
+const misfit = (from: string, rows: string) => `float s=0.,W=0.,held=0.,seen=0.;
+ for(int y=${rows})for(int x=0;x<42;x++){vec2 q=((vec2(x,y)+.5)/vec2(42.,24.)-.5)/float(${OVER})+.5,p=spot(q),b=q-(${from})/res;
   vec3 c=textureLod(now,q,lod).rgb,g=abs(c-textureLod(now,q+vec2(lap,0.)/res,lod).rgb)+abs(c-textureLod(now,q+vec2(0.,lap)/res,lod).rgb),a=abs(c-textureLod(was,q,lod).rgb);
   float shows=g.r+g.g+g.b;if(shows<.03)continue;                       // a plain place fits every shift
   seen++;if(a.r+a.g+a.b<.1*shows){held++;continue;}
-  if(b!=clamp(b,0.,1.))continue;vec3 e=c-textureLod(was,b,lod).rgb;s+=min(sqrt(dot(e,e)),.15);W++;}
- o0=vec4(W<.4*(seen-held)||W<8.?1.:s/W,held/max(seen,1.),0.,1.);}`;
+  if(b!=clamp(b,0.,1.))continue;vec3 e=c-textureLod(was,b,lod).rgb;s+=min(sqrt(dot(e,e)),.15);W++;}`;
+// How badly the last answer fits, one row of places to a pixel.
+const KEPT = `uniform sampler2D now,was;uniform vec2 res;uniform float lod;
+${WHOLE}
+void main(){float lap=exp2(lod);int row=int(gl_FragCoord.x);${misfit('whole(q)', 'row;y<=row;y++')}
+ o0=vec4(s,W,held,seen);}`;
+const SHIFT = `uniform sampler2D now,was;uniform vec2 res;uniform float lod;
+${WHOLE}
+${TOTAL}
+void main(){vec4 t=total();o0=vec4(1.);if(t.z>.5*t.w||fit(t)<.03)return;
+ float lap=exp2(lod);vec2 d=(floor(gl_FragCoord.xy)-vec2(${SHIFTS}.))*res.y*${STEP};${misfit(`d+p*dot(d,p)*${BEND.toFixed(4)}`, '0;y<24;y++')}
+ o0.r=fit(vec4(s,W,held,seen));}`;
 const PICK = `uniform sampler2D fits,view;uniform vec2 res;
-void main(){ivec2 n=ivec2(${SHIFTS}),at=n;float best=1.,held=texelFetch(fits,n,0).g,kept=texelFetch(fits,ivec2(2*n.x+1,0),0).r;
+${TOTAL}
+void main(){vec4 t=total();ivec2 n=ivec2(${SHIFTS}),at=n;float best=1.,held=t.z/max(t.w,1.),last=fit(t);
+ if(held>.5){o0=vec4(0.);return;}if(last<.03){o0=texelFetch(view,ivec2(gl_FragCoord.xy),0);return;}
  for(int y=0;y<=2*n.y;y++)for(int x=0;x<=2*n.x;x++){float c=texelFetch(fits,ivec2(x,y),0).r;if(c<best){best=c;at=ivec2(x,y);}}
- if(held>.5)at=n;
  vec2 d=vec2(at-n)*res.y*${STEP};
- o0=kept<best*1.1+.001&&held<.5?texelFetch(view,ivec2(gl_FragCoord.xy),0):gl_FragCoord.x<1.?vec4(d.x,0.,0.,d.y):vec4(0.,0.,d*${BEND.toFixed(4)});}`;
+ o0=last<best*1.1+.001?texelFetch(view,ivec2(gl_FragCoord.xy),0):gl_FragCoord.x<1.?vec4(d.x,0.,0.,d.y):vec4(0.,0.,d*${BEND.toFixed(4)});}`;
 
 // One level of the search. For each pixel, start from the move its coarser neighbours agreed on, try a few others, then
 // sharpen the best. Where the picture is flat nothing pulls it away from the coarser move.
+// Most of the time goes on the finest level (`fine`), so it tries fewer moves and passes over flat places.
 // Besides the move (o1) it keeps how firmly the picture fixes it, and in which direction (o0, a 2 x 2 matrix).
-const MATCH = `uniform sampler2D now,was,coarse,last;uniform vec2 res;uniform float lod;uniform bool first;
+const MATCH = `uniform sampler2D now,was,coarse,last;uniform vec2 res;uniform float lod;uniform bool first,fine;
 ${WHOLE}
 vec3 C[49];vec2 px,near;
 float inside(vec2 q){return q.x>0.&&q.y>0.&&q.x<1.&&q.y<1.?1.:0.;}          // past the edge there is nothing to compare
 float cost(vec2 d){float s=0.,W=0.;for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){vec2 q=uv+vec2(x,y)*px;
   float w=inside(q)*inside(q-d*px)/(1.+.5*float(x*x+y*y));vec3 e=C[(y+3)*7+x+3]-textureLod(was,q-d*px,lod).rgb;s+=w*sqrt(dot(e,e)+1e-6);W+=w;}return W<2.?9.:s/W+(first?.02:.004)*length(d-near);}
+vec2 best;float e;
+void tryOut(vec2 d){if(fine&&length(d-best)<.25)return;float c=cost(d);if(c<e){e=c;best=d;}}
 void main(){float k=exp2(lod);px=k/res;
  for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++)C[(y+3)*7+x+3]=textureLod(now,uv+vec2(x,y)*px,lod).rgb;
  near=first?whole(uv)/k:textureLod(coarse,uv,0.).xy/k;
- vec2 best=near;float e=cost(best);
- if(first){for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){vec2 d=vec2(x,y);float c=cost(d);if(c<e){e=c;best=d;}}}
- else{vec2 cp=1./vec2(textureSize(coarse,0));
-  for(int i=0;i<4;i++){vec2 d=textureLod(coarse,uv+vec2(i<2?-1.:1.,(i&1)==0?-1.:1.)*cp,0.).xy/k;float c=cost(d);if(c<e){e=c;best=d;}}
-  float c=cost(vec2(0.));if(c<e){e=c;best=vec2(0.);}}
- {vec2 d=whole(uv)/k;float c=cost(d);if(c<e){e=c;best=d;}}
- {vec2 d=textureLod(last,uv,0.).xy/k;float c=cost(d);if(c<e){e=c;best=d;}}
  vec3 H=vec3(0.);
  for(int y=1;y<6;y++)for(int x=1;x<6;x++){vec3 gx=(C[y*7+x+1]-C[y*7+x-1])*.5,gy=(C[y*7+x+7]-C[y*7+x-7])*.5;H+=inside(uv+vec2(x-3,y-3)*px)*vec3(dot(gx,gx),dot(gy,gy),dot(gx,gy));}
+ best=near;e=cost(best);
+ if(fine&&H.x+H.y<.0002&&e<.01){o0=vec4(H,1.);o1=vec4(near*k,0.,1.);return;} // nothing here fixes the move
+ if(first){for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){vec2 d=vec2(x,y);float c=cost(d);if(c<e){e=c;best=d;}}}
+ else{vec2 cp=1./vec2(textureSize(coarse,0));
+  if(!fine)for(int i=0;i<4;i++)tryOut(textureLod(coarse,uv+vec2(i<2?-1.:1.,(i&1)==0?-1.:1.)*cp,0.).xy/k);
+  tryOut(vec2(0.));}
+ tryOut(whole(uv)/k);tryOut(textureLod(last,uv,0.).xy/k);
  float PULL=.004+.12*(H.x+H.y),det=(H.x+PULL)*(H.y+PULL)-H.z*H.z;
- for(int i=0;i<3;i++){vec2 b=-PULL*(best-near);
+ int turns=fine?1:3;
+ for(int i=0;i<turns;i++){vec2 b=-PULL*(best-near);
   for(int y=1;y<6;y++)for(int x=1;x<6;x++){vec3 gx=(C[y*7+x+1]-C[y*7+x-1])*.5,gy=(C[y*7+x+7]-C[y*7+x-7])*.5,
     r=C[y*7+x]-textureLod(was,uv+(vec2(x-3,y-3)-best)*px,lod).rgb;r*=inside(uv+vec2(x-3,y-3)*px)*inside(uv+(vec2(x-3,y-3)-best)*px);b-=vec2(dot(gx,r),dot(gy,r));}
   vec2 st=vec2((H.y+PULL)*b.x-H.z*b.y,(H.x+PULL)*b.y-H.z*b.x)/det;st*=min(1.,1.5/max(length(st),1e-6));
@@ -121,10 +140,10 @@ void main(){float k=exp2(lod);px=k/res;
 
 // Neighbours of similar colour settle on one move together. An edge only fixes the move across itself, so adding up
 // the matrices lets edges in different directions complete each other. Flat areas lean on the move of the whole view.
-const SPREAD = `uniform sampler2D firm,move,now;uniform vec2 res;uniform float lod,strict;
+const SPREAD = `uniform sampler2D firm,move,now;uniform vec2 res;uniform float lod,strict;uniform int reach;
 ${WHOLE}
 void main(){vec2 px=exp2(lod)/res;vec3 c=textureLod(now,uv,lod).rgb,H=vec3(0.);vec2 b=vec2(0.),mean=vec2(0.);float W=0.;
- for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){vec2 q=uv+vec2(x,y)*px;vec3 h=textureLod(firm,q,0.).xyz,e=textureLod(now,q,lod).rgb-c;
+ for(int y=-reach;y<=reach;y++)for(int x=-reach;x<=reach;x++){vec2 q=uv+vec2(x,y)*px;vec3 h=textureLod(firm,q,0.).xyz,e=textureLod(now,q,lod).rgb-c;
   vec2 d=textureLod(move,q,0.).xy;if(q!=clamp(q,0.,1.))continue;float w=exp(-float(x*x+y*y)/7.-dot(e,e)*strict);
   H+=w*h;b+=w*vec2(h.x*d.x+h.z*d.y,h.z*d.x+h.y*d.y);mean+=w*d;W+=w;}
  float T=H.x+H.y,pull=.0006*W+mix(.15,.01,4.*(H.x*H.y-H.z*H.z)/(T*T+1e-9))*T; // nearly parallel edges do not fix the move along themselves
@@ -134,7 +153,7 @@ void main(){vec2 px=exp2(lod)/res;vec3 c=textureLod(now,uv,lod).rgb,H=vec3(0.);v
 // Where the overall move explains the picture as well as the local one does, take the overall one: it is far steadier.
 const CHOOSE = `uniform sampler2D now,was,move;uniform vec2 res;uniform float lod;
 ${WHOLE}
-void main(){vec2 px=exp2(lod)/res,a=textureLod(move,uv,0.).xy,b=whole(uv);float A=0.,B=0.,W=0.;
+void main(){vec2 px=exp2(lod)/res,a=textureLod(move,uv,0.).xy,b=whole(uv);float A=0.,B=0.,W=0.;if(length(a-b)<.05){o0=o1=vec4(b,0.,1.);return;}
  for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){vec2 q=uv+vec2(x,y)*px*1.5;if(q!=clamp(q,0.,1.))continue;vec3 c=textureLod(now,q,lod).rgb;
   A+=min(length(c-textureLod(was,q-a/res,lod).rgb),.2);B+=min(length(c-textureLod(was,q-b/res,lod).rgb),.2);W++;}
  A/=W;B/=W;o0=vec4(mix(b,a,smoothstep(0.,.002,B-A*.9)),0.,1.);o1=o0;}`;
@@ -170,7 +189,7 @@ const KEEP = `uniform sampler2D src;void main(){o0=vec4(texture(src,uv).r);}`;
 export class FrameReader {
   private w = 0;
   private h = 0;
-  /** The finest level of the motion search, as a mipmap level of the picture: about 300 pixels high. */
+  /** The finest level of the motion search, as a mipmap level of the picture. It can fall between two. */
   private finest = 0;
   private started = false;
   private pictures!: [Target, Target];
@@ -181,6 +200,7 @@ export class FrameReader {
   /** The eight numbers for the move of the whole view, and the one before. */
   private readonly view: [Target, Target];
   private readonly sums: Target;
+  private readonly kept: Target;
   private readonly fits: Target;
   private surface!: Target;
   private readonly quad: THREE.Mesh;
@@ -191,14 +211,22 @@ export class FrameReader {
   private readonly mAddUp = pass(ADD_UP, {
     firm: null,
     move: null,
-    fits: null,
+    kept: null,
     view: null,
     res: new THREE.Vector2(),
     near: 0,
   });
   private readonly mSolve = pass(SOLVE, { sums: null });
-  private readonly mShift = pass(SHIFT, { now: null, was: null, view: null, res: new THREE.Vector2(), lod: 0 });
-  private readonly mPick = pass(PICK, { fits: null, view: null, res: new THREE.Vector2() });
+  private readonly mKept = pass(KEPT, { now: null, was: null, view: null, res: new THREE.Vector2(), lod: 0 });
+  private readonly mShift = pass(SHIFT, {
+    now: null,
+    was: null,
+    kept: null,
+    view: null,
+    res: new THREE.Vector2(),
+    lod: 0,
+  });
+  private readonly mPick = pass(PICK, { kept: null, fits: null, view: null, res: new THREE.Vector2() });
   private readonly mMatch = pass(
     MATCH,
     {
@@ -210,6 +238,7 @@ export class FrameReader {
       res: new THREE.Vector2(),
       lod: 0,
       first: false,
+      fine: false,
     },
     2,
   );
@@ -220,6 +249,7 @@ export class FrameReader {
     view: null,
     res: new THREE.Vector2(),
     lod: 0,
+    reach: 3,
     strict: 0,
   });
   private readonly mChoose = pass(
@@ -261,7 +291,8 @@ export class FrameReader {
       });
     this.view = [numbers(2, 1), numbers(2, 1)];
     this.sums = numbers(11, FIT_ROWS);
-    this.fits = numbers(2 * SHIFTS[0] + 2, 2 * SHIFTS[1] + 1);
+    this.kept = numbers(24, 1);
+    this.fits = numbers(2 * SHIFTS[0] + 1, 2 * SHIFTS[1] + 1);
   }
 
   /** Motion found by the last `read`, in pixels of the painter's canvas. Empty if the game supplied it. */
@@ -282,9 +313,9 @@ export class FrameReader {
   dispose(): void {
     this.free();
     this.w = 0;
-    for (const t of [...this.view, this.sums, this.fits]) t.dispose();
-    const { mTake, mKeep, mAddUp, mSolve, mShift, mPick, mMatch, mSpread, mChoose, mLift } = this;
-    for (const m of [mTake, mKeep, mAddUp, mSolve, mShift, mPick, mMatch, mSpread, mChoose, mLift]) m.dispose();
+    for (const t of [...this.view, this.sums, this.kept, this.fits]) t.dispose();
+    const { mTake, mKeep, mAddUp, mSolve, mKept, mShift, mPick, mMatch, mSpread, mChoose, mLift } = this;
+    for (const m of [mTake, mKeep, mAddUp, mSolve, mKept, mShift, mPick, mMatch, mSpread, mChoose, mLift]) m.dispose();
     this.quad.geometry.dispose();
   }
 
@@ -309,13 +340,13 @@ export class FrameReader {
       depth = () => make(w, h, THREE.FloatType, { format: THREE.RedFormat, ...nearest });
     this.pictures = [picture(), picture()];
     this.depths = [depth(), depth()];
-    this.finest = Math.max(0, Math.round(Math.log2(h / 300)));
+    this.finest = Math.max(0, Math.log2(h / SEARCHED));
     this.levels = [];
-    for (let l = this.finest; h >> l >= 12 || !this.levels.length; l++) {
-      const level = (count: number) => make(w >> l, h >> l, THREE.HalfFloatType, { count });
+    for (let l = this.finest; h / 2 ** l >= 12 || !this.levels.length; l++) {
+      const level = (count: number) => make(Math.round(w / 2 ** l), Math.round(h / 2 ** l), THREE.HalfFloatType, { count });
       this.levels.push([level(2), level(1)]);
     }
-    this.last = make(w >> this.finest, h >> this.finest, THREE.HalfFloatType);
+    this.last = make(Math.round(w / 2 ** this.finest), Math.round(h / 2 ** this.finest), THREE.HalfFloatType);
     this.surface = make(w, h, THREE.FloatType, { count: 3, ...nearest });
     this.surface.textures[1].type = this.surface.textures[2].type = THREE.HalfFloatType;
   }
@@ -353,7 +384,7 @@ export class FrameReader {
       depthWas: this.depths[1].texture,
       res,
       tanHalf,
-      lod: this.finest,
+      lod: Math.round(this.finest), // a whole level is cheaper to read, and this pass is full size
       hasDepth: !!c.depth,
       hasMotion: !!c.motion,
       still,
@@ -387,15 +418,17 @@ export class FrameReader {
   private shiftView(now: THREE.Texture, was: THREE.Texture, res: THREE.Vector2): void {
     const view = this.view[0].texture,
       lod = Math.max(0, Math.log2(this.h / 60));
-    this.run(this.mShift, this.fits, { now, was, view, res, lod });
-    this.run(this.mPick, this.view[1], { fits: this.fits.texture, view, res });
+    const kept = this.kept.texture;
+    this.run(this.mKept, this.kept, { now, was, view, res, lod });
+    this.run(this.mShift, this.fits, { now, was, kept, view, res, lod });
+    this.run(this.mPick, this.view[1], { kept, fits: this.fits.texture, view, res });
     this.view.reverse();
   }
 
   /** Improve it from one level's matches. Those further off than about `near` pixels count less. */
   private fitView(raw: Target, res: THREE.Vector2, near: number): void {
     const [firm, move] = raw.textures;
-    this.run(this.mAddUp, this.sums, { firm, move, fits: this.fits.texture, view: this.view[0].texture, res, near });
+    this.run(this.mAddUp, this.sums, { firm, move, kept: this.kept.texture, view: this.view[0].texture, res, near });
     this.run(this.mSolve, this.view[1], { sums: this.sums.texture });
     this.view.reverse();
   }
@@ -417,6 +450,7 @@ export class FrameReader {
         res,
         lod,
         first,
+        fine: i === 0,
       });
       if (i < 3) for (const near of [1.5, 0.5]) this.fitView(raw, res, near * 2 ** lod);
       this.run(this.mSpread, smooth, {
@@ -425,6 +459,7 @@ export class FrameReader {
         now,
         res,
         lod,
+        reach: i ? 3 : 2,
         strict: 20 + 140 / (i + 1),
         view: this.view[0].texture,
       });

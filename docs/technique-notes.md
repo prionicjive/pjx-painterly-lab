@@ -129,7 +129,37 @@ The painted result, from the picture alone, Dabs, 480 x 270, `tools/capture.mjs 
 - **What is left is walking and circling.** Near things then move differently from far ones, and one set of numbers cannot describe both. Valley got slightly worse when swinging round it.
 - Tried and dropped: a second set of numbers fitted to whatever the first does not explain, such as a floor beside a wall. Each spot picked between them from its neighbors. It was no better on any clip.
 - Tried and dropped: pulling every match towards the whole view's move. When the first fit was poor, it kept confirming itself.
-- **Frame time is not measured.** The search gains 14 very small passes and one at its finest size (up to about 300 pixels high). The speed test on `frames.html` shows them under "Read picture", which was 0.42 ms on the RTX 4080 before. Painting a scene does not use any of this.
+- The search gained 15 very small passes and one at its finest size (170 pixels high). Painting a scene does not use any of this.
+
+**Frame time.** M5 laptop, a shared screen of 3420 x 2210, painted at 1803 x 1165, Dabs, size 1, one run each. The second run has the first round of trimming, below. Not timed on the RTX 4080 since the search changed.
+
+| Whole frame, ms (frames a second) | First run | After the first round |
+|---|---|---|
+| Painted | 24.0 (42) | 22.5 (44) |
+| Without looking for motion | not measured | 14.5 (69) |
+| Test scene in the window's place | not measured | 19.4 (52) |
+
+- So looking for motion took about 8 ms of the 22.5.
+- The shared window slows the GPU as well. Ballroom takes about 11.3 ms with as many pixels when nothing is shared, against 19.4 for the test scene here. The scenes and runs differ, so this is rough.
+
+The search was trimmed in two rounds:
+
+1. Matching small patches at the finest level was about half of its work. That level now tries fewer moves, sharpens once instead of three times and passes over flat places. The 561 shifts are skipped while the last answer still fits.
+2. The finest level is now always 170 pixels high. Before, it was a halving of the picture that came nearest to 300: 291 for the window above.
+
+On a CPU renderer, which only counts the arithmetic, the first round took about a quarter off the search and the second about half of what was left. The second has not been timed on a real GPU.
+
+| | Before trimming | First round | Second round |
+|---|---|---|---|
+| Motion error, 15 scene clips, typical / worst tenth | 0.46 / 1.78 px | 0.46 / 1.78 px | 0.44 / 1.76 px |
+| Motion error, 4 FreeDoom clips, typical / worst tenth | 0.74 / 5.95 px | 0.79 / 6.27 px | 0.80 / 5.33 px |
+| Turning, follows: Tabletop / Valley / Ballroom | 0.51 / 0.56 / 0.49 | 0.54 / 0.55 / 0.49 | 0.53 / 0.57 / 0.48 |
+| Swinging, follows: Tabletop / Valley / Ballroom | 0.22 / 0.21 / 0.13 | 0.22 / 0.19 / 0.11 | 0.26 / 0.19 / 0.12 |
+
+- The clips are 482 pixels high with the margin, where the finest level went from 241 to 170. How well it holds on a full-size window was not measured.
+- With the renderer as of 28 December, evening, run together at 480 x 270, where the finest level went from 289 to 170: turning, follows went from 0.58 to 0.56 in Valley and from 0.51 to 0.49 in Ballroom; swinging, from 0.19 to 0.20 and from 0.09 to 0.11. The motion error in Ballroom rose from 0.38 to 0.44 px.
+- A lower level still is worse: at 145 the FreeDoom errors are 0.90 / 6.77, and at 120 they are 1.09 / 10.89.
+- Tried and dropped: making the same cuts one level coarser too. The worst tenth on plain places got about 17% worse.
 
 ## Frame time
 
