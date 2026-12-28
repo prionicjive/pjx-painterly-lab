@@ -65,12 +65,7 @@ async function capture(scene) {
   const result = await page.evaluate(measure, {
     scene,
     style: arg.style,
-    set: Object.fromEntries(
-      arg.set
-        .split(',')
-        .filter(Boolean)
-        .map((x) => [x.split('=')[0], +x.split('=')[1]]),
-    ),
+    set: Object.fromEntries(arg.set.split(',').filter(Boolean).map((x) => [x.split('=')[0], +x.split('=')[1]])),
     size: arg.size ? +arg.size : null,
     view: arg.view,
     given: arg.given,
