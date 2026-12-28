@@ -27,6 +27,7 @@ export interface Capture {
 }
 
 const FAR = 1e4;
+const SEARCHED = 170; // how many pixels high the finest level of the motion search is. At 145, fast turns come out worse
 
 // The move of the view as a whole. Eight numbers describe how any flat surface moves as the camera turns and
 // travels, and how everything moves when it only turns. Plain walls, floors and sky show no move of their own, so there
@@ -99,10 +100,10 @@ void main(){vec4 t=total();o0=vec4(1.);if(t.z>.5*t.w||fit(t)<.03)return;
 const PICK = `uniform sampler2D fits,view;uniform vec2 res;
 ${TOTAL}
 void main(){vec4 t=total();ivec2 n=ivec2(${SHIFTS}),at=n;float best=1.,held=t.z/max(t.w,1.),last=fit(t);
+ if(held>.5){o0=vec4(0.);return;}if(last<.03){o0=texelFetch(view,ivec2(gl_FragCoord.xy),0);return;}
  for(int y=0;y<=2*n.y;y++)for(int x=0;x<=2*n.x;x++){float c=texelFetch(fits,ivec2(x,y),0).r;if(c<best){best=c;at=ivec2(x,y);}}
- if(held>.5)at=n;
  vec2 d=vec2(at-n)*res.y*${STEP};
- o0=last<best*1.1+.001&&held<.5?texelFetch(view,ivec2(gl_FragCoord.xy),0):gl_FragCoord.x<1.?vec4(d.x,0.,0.,d.y):vec4(0.,0.,d*${BEND.toFixed(4)});}`;
+ o0=last<best*1.1+.001?texelFetch(view,ivec2(gl_FragCoord.xy),0):gl_FragCoord.x<1.?vec4(d.x,0.,0.,d.y):vec4(0.,0.,d*${BEND.toFixed(4)});}`;
 
 // One level of the search. For each pixel, start from the move its coarser neighbours agreed on, try a few others, then
 // sharpen the best. Where the picture is flat nothing pulls it away from the coarser move.
@@ -188,7 +189,7 @@ const KEEP = `uniform sampler2D src;void main(){o0=vec4(texture(src,uv).r);}`;
 export class FrameReader {
   private w = 0;
   private h = 0;
-  /** The finest level of the motion search, as a mipmap level of the picture: about 300 pixels high. */
+  /** The finest level of the motion search, as a mipmap level of the picture. It can fall between two. */
   private finest = 0;
   private started = false;
   private pictures!: [Target, Target];
@@ -339,13 +340,13 @@ export class FrameReader {
       depth = () => make(w, h, THREE.FloatType, { format: THREE.RedFormat, ...nearest });
     this.pictures = [picture(), picture()];
     this.depths = [depth(), depth()];
-    this.finest = Math.max(0, Math.round(Math.log2(h / 300)));
+    this.finest = Math.max(0, Math.log2(h / SEARCHED));
     this.levels = [];
-    for (let l = this.finest; h >> l >= 12 || !this.levels.length; l++) {
-      const level = (count: number) => make(w >> l, h >> l, THREE.HalfFloatType, { count });
+    for (let l = this.finest; h / 2 ** l >= 12 || !this.levels.length; l++) {
+      const level = (count: number) => make(Math.round(w / 2 ** l), Math.round(h / 2 ** l), THREE.HalfFloatType, { count });
       this.levels.push([level(2), level(1)]);
     }
-    this.last = make(w >> this.finest, h >> this.finest, THREE.HalfFloatType);
+    this.last = make(Math.round(w / 2 ** this.finest), Math.round(h / 2 ** this.finest), THREE.HalfFloatType);
     this.surface = make(w, h, THREE.FloatType, { count: 3, ...nearest });
     this.surface.textures[1].type = this.surface.textures[2].type = THREE.HalfFloatType;
   }
@@ -383,7 +384,7 @@ export class FrameReader {
       depthWas: this.depths[1].texture,
       res,
       tanHalf,
-      lod: this.finest,
+      lod: Math.round(this.finest), // a whole level is cheaper to read, and this pass is full size
       hasDepth: !!c.depth,
       hasMotion: !!c.motion,
       still,
