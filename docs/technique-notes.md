@@ -302,7 +302,23 @@ Same tool and settings as above, 480 x 270, Dabs unless noted.
 - Slide stays at 0.00-0.02 everywhere, and slip in Valley and Ballroom is unchanged. In Ballroom, Contour lays the same amount of ink.
 - From a finished picture alone, Garden's fence also comes out fuller. This was only looked at, not measured.
 - Things drawn as sprites or points still have no surface of their own.
-- Not timed on a real GPU. The extra work is a search for thin things (up to 12 more picture reads for each pixel of the half-size flow pass), more reads for each empty finest slot, and one more read for each pixel of the finest strokes. Scenes with glass also draw those meshes again.
+- The extra work is a search for thin things (up to 12 more picture reads for each pixel of the half-size flow pass), more reads for each empty finest slot, and one more read for each pixel of the finest strokes. Scenes with glass also draw those meshes again. Which of these costs the most has not been measured.
+
+Frame time on the M5 laptop at 1718 x 1222, one run. "Before" comes from the earlier runs in "Painting styles", "Filling what a moving shape uncovers" and "Outlines that hold in motion", so it is not back to back. Not timed on the RTX 4080.
+
+| Ballroom, ms (frames a second) | Before | After |
+|---|---|---|
+| Dabs | 10.0 (100) | 10.9 (91) |
+| Swirl | 13.3 (75) | 14.7 (68) |
+| Sunlit | 9.5 (105) | 10.5 (95) |
+| Blocks | 7.3 (137) | 8.0 (125) |
+| Contour | 12.9 (78) | 14.3 (70) |
+| Lamplit | 10.6 (95) | 11.7 (86) |
+| Dabs, size 0.6 | 15.0 (67) | 15.9 (63) |
+
+- That is about 1 ms, or 6-11%, in every case. The unpainted scene still takes 1.9 ms.
+- New scenes in Dabs: Garden 13.0 ms (77 fps), Glass 11.9 (84), Campfire 10.9 (92), Studio 10.2 (98). The slowest ready-made model is Chess, 13.0 (77).
+- Everything timed passes 60 fps. Dabs at size 0.6 has the least to spare.
 
 ## Ideas, not yet tried
 
