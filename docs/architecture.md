@@ -10,7 +10,8 @@ Most of it is in `src/painter.ts`, and pass 3 in `src/surfaces.ts`. `Painter.ren
 | 2 | `mResolve` | full, 8-bit, mipmapped | Tone-mapped colour (`ldr`). `view: 'scene'` stops here |
 | 3 | `Surfaces` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal + form of see-through things, world motion + spin. Draws the scene's geometry a second time. See "See-through things" |
 | 4 | `mTensor`, `mBlur` x 2 | half | Edges found in colour, normals and depth, smoothed |
-| 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), which brush belongs here (`w`, 0 to 3) |
+| 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`, or how quiet if `calm` is on), which brush belongs here (`w`, 0 to 3) |
+| 5b | `mFocus` | 1 x 1 | How far away the subject is, for `calm`. Runs just before `mFlow` |
 | 6 | `mNear` | full, 2 x 32-bit float | Distance and object id: all a stroke needs to know per pixel, in a quarter of the space |
 | 7 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
 | 8 | `mUpdate` | the pool, 3 targets | Moves, ages, removes and creates strokes |
@@ -111,7 +112,9 @@ A `BrushStyle` sets the brush, and also what a painter would choose rather than 
 - **Lost edges** (`lost`): a stroke may run past an edge when its colour is close to the blurred picture around it.
 - **Paint and canvas**: `body` makes lights thick and darks thin, `bare` sets how much of the toned canvas's own colour shows, and `detail` below 1 leaves out fine strokes.
 
-Styles that use none of the first three, or `body`, compile without that code (`LOOK`), so they paint and cost the same as before.
+- **Weight on the subject** (`calm`, `streak`, `impasto`, `accent`): `mFlow` works out how quiet each place is, from its distance behind `mFocus` and how plain it is, and writes that to `z`. `want` asks for fewer strokes there, and the stroke's vertex shader makes them broader and flatter. The post filter needs the old `z`, so `mFlow` runs again for it. A streak is a second colour (`vC`), mixed in by the blue channel of the brush texture. Accents are fine strokes that go into the first of the two outline ribbons, so they are drawn last. Which strokes are accents is worked out live, and at the threshold an accent looks like an ordinary stroke, so it does not pop. `impasto` is partly in the stroke (`thick`) and partly in `mFinish` (cast shadows).
+
+If all of these settings are 0, the strokes compile without that code (`LOOK`). Every ready-made style now uses some of it.
 
 ## Constants that depend on each other
 

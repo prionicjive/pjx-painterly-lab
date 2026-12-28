@@ -14,7 +14,7 @@ Started 27 December 2026. Reasons marked "expected" have not been measured.
 
 ## Next: larger work
 
-- **Paint like a painter. Started.** Four styles now try lost edges, broken colour, deliberate light and shade, stepped values and drawn outlines. Next: choose a direction and develop it. Accents placed last are still untried.
+- **Paint like a painter. Started.** Four styles now try lost edges, broken colour, deliberate light and shade, stepped values and drawn outlines. All styles now also quiet the background and give the subject weight, with accents placed last. See "Weight on the subject" in the technique notes. Next: time it on real GPUs.
 - **Harder test scenes. Started.** Six ready-made models are on the lab page: a scanned face, a walking knight, flowers in glass, a chess set, a street and a lantern at night. Four built scenes add thin things, glass, smoke and strong light. Still missing: a realistic face with open eyes.
 - **Scenes it was not made for. Started.** three.js's own example pages now paint with 0.25% bare canvas on average, against 3.2%. See "Unfamiliar scenes" in the technique notes. Next: time it on real GPUs, and try Firefox and Safari. Pages that draw in several steps, such as with an `EffectComposer`, now work too, with `Painterly.paint`.
 - **Fast motion.** On the dancers, about one stroke in seven is replaced every 1/6 s, because figures move across a counting grid that is fixed on the screen and crowded cells drop strokes. Shorter strokes or stretched births on fast limbs, and motion tracking for morph targets.

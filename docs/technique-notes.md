@@ -9,7 +9,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Reads colour, position, surface direction and motion from each frame.
 - Each stroke remembers a spot in the world and rides and turns with that surface. New ones appear only where coverage thins. There are about 60,000-200,000, depending on the picture and brush.
 - Paint thickness, canvas texture and colour grading are post-processing.
-- Styles: Dabs, Swirl, Knife and Dry paint the colours they see. Sunlit, Blocks, Contour and Lamplit also change them; see "Painting styles".
+- Styles: Dabs, Swirl, Knife and Dry paint the colours they see, apart from streaks and accents. Sunlit, Blocks, Contour and Lamplit also change them; see "Painting styles".
 
 ## Prototype findings
 
@@ -21,7 +21,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Fast-moving limbs get ragged. The rim of bare canvas behind them is about a third of what it was.
 - Lines about a pixel wide are thinner than in the picture and still have gaps, mostly over busy backgrounds. See "Spokes, clear glass and grass".
 - Swarms of shapes only a few pixels wide still show some bare canvas between them. See "Swarms and flocks".
-- Brush size follows detail on screen, not distance, so a busy background gets as many fine strokes as the subject.
+- A busy background still gets many fine strokes. Only its plain parts calm down. See "Weight on the subject".
 
 ## Stroke measurements
 
@@ -823,9 +823,43 @@ Frame time on the M5 laptop at 1718 x 1222, two minutes apart, one run each. The
 - Swirl still has the least to spare, now at 70 fps. Size 0.6 runs at 69.
 - The quality levels are faster too: 8.5, 6.2, 4.7 and 3.6 ms at levels 4 to 1, against 9.3, 7.1, 5.4 and 3.9.
 
+## Weight on the subject
+
+28 December 2026. Every part of a picture used to get equally busy paint. Four settings now change that in every style. Taylor chose the mix of all four from side-by-side pictures. At 0 each leaves the painting as it was.
+
+- **`calm`**: what lies well behind the subject, and plain places, get fewer, broader, flatter strokes with less difference between them. How far away the subject is comes from the distances of what has detail, more so near the middle, and eases over about a second.
+- **`streak`**: two colors on one brush. The second is a warmer or cooler mix, and leans towards what lies at the stroke's end.
+- **`impasto`**: heavy paint in the lights, thin in the darks, and small shadows cast by the ridges.
+- **`accent`**: about one fine stroke in six is laid last, larger and lighter, where the form makes a highlight, or darker in a crease.
+
+What went wrong first:
+
+- Broad strokes broke up the edges of shadows on a quiet wall. A stroke now grows only if the color stays the same as far as it would reach.
+- Thinning the broad strokes by more than they grow left specks of bare canvas.
+- Accents landed on every pale tile and column. They now need the same object to be darker on both sides and its surface to turn away on both sides. A finished picture has no surfaces, so there a pattern can still get them.
+- Near-white grounds got rough, with dark cracks and blue streaks, which only one of three.js's example pages showed. Both effects now fade towards white.
+- At full strength together, a lit face got too busy. So only `calm` is at 1. `streak` is 0.6, `impasto` 0.7 and `accent` 0.6, and less in some styles that already do something similar.
+
+`tools/capture.mjs`, 480 x 270, scene and camera moving. "Before" has all four at 0, which measured the same as the version before (Ballroom and Portrait).
+
+| Scene | Bare canvas, before / after | Layers, before / after | Follows, before / after | Slide, before / after | Usual slip, before / after |
+|---|---|---|---|---|---|
+| Ballroom, Dabs | 0.4 / 0.3% | 16.9 / 18.1 | 0.51 / 0.50 | 0.00 / 0.08 | 1.7 / 1.6° |
+| Valley, Dabs | 0.3 / 0.3% | 17.9 / 18.2 | 0.52 / 0.55 | 0.01 / 0.01 | 2.0 / 2.2° |
+| Portrait, Dabs | 0.1 / 0.1% | 16.1 / 18.1 | 0.53 / 0.52 | 0.01 / 0.04 | not measured |
+| Knight, Dabs | 0.3 / 0.2% | 16.1 / 18.4 | 0.59 / 0.54 | 0.00 / 0.00 | 0.5 / 0.5° |
+| Ballroom, Swirl | 0.0 / 0.0% | 39.4 / 40.5 | 0.42 / 0.43 | 0.02 / 0.08 | 1.6 / 1.6° |
+| Ballroom, Blocks | 0.3 / 0.3% | 11.7 / 11.8 | 0.55 / 0.54 | 0.02 / 0.05 | 1.7 / 1.6° |
+| Ballroom, Dabs, size 0.6 | 0.8 / 0.6% | 16.0 / 17.6 | 0.43 / 0.50 | 0.01 / 0.09 | 1.7 / 1.7° |
+
+- Slide went up a little, as in Lamplit, probably because the canvas texture under thin darks is fixed to the screen. Follows stayed within 0.05 or rose, so the strokes themselves hold about as before. Thicker relief also makes that score easier to raise.
+- three.js's example pages: coverage is the same on the four compared (0.0-0.1% bare), and strokes stay as long, within a point. Colors are 0.3-1.8 levels of 255 further off on the three with large pale grounds: 4.3 to 4.7 (webgl_lights_hemisphere), 6.1 to 7.9 (webgl_animation_skinning_morph) and 4.9 to 5.2 (webgl_shadowmap).
+- From the finished picture alone, coverage is the same (0.1-0.2% bare) and motion is found as well.
+- Still weak: a few specks of bare canvas on far horizons, and shadows on a wall are looser than before in Contour.
+- **Frame time has not been measured.** There is up to 14% more paint on each pixel. All styles now run the shader code that only some did before, accents are worked out in an extra pass over the fine strokes, and the finish reads up to six more places per pixel. The speed test on the lab page times Dabs and Swirl without the four as well.
+
 ## Ideas, not yet tried
 
-- Broader strokes with distance, so the background gives way to the subject.
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.
 
 ## References

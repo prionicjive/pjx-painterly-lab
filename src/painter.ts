@@ -70,7 +70,7 @@ export interface BrushStyle {
   /** Share of the fine strokes to keep. Lower is simpler. */
   detail: number;
 
-  // Four ideas on trial, for any style. All leave the painting as it is at 0.
+  // What gives the subject weight, in any style. All leave the painting as it is at 0.
   /** Quiets what lies far behind the subject, and plain places: fewer, broader, flatter strokes and softer edges. */
   calm: number;
   /** Two colors on one brush, so that each stroke is streaked and changes along its way. */
@@ -211,10 +211,10 @@ const PLAIN = {
   body: 0,
   bare: 0.38,
   detail: 1,
-  calm: 0,
-  streak: 0,
-  impasto: 0,
-  accent: 0,
+  calm: 1,
+  streak: 0.6,
+  impasto: 0.7,
+  accent: 0.6,
 };
 export const STYLES: Record<StyleName, BrushStyle> = {
   Dabs: {
@@ -261,6 +261,10 @@ export const STYLES: Record<StyleName, BrushStyle> = {
   },
   Dry: {
     ...PLAIN,
+    calm: 0.8,
+    streak: 0.4,
+    impasto: 0.3,
+    accent: 0.4,
     size: 1.15,
     length: 1.5,
     curl: 0.5,
@@ -276,6 +280,10 @@ export const STYLES: Record<StyleName, BrushStyle> = {
   // Short separate touches of pure colour, violet shadows and no black.
   Sunlit: {
     ...PLAIN,
+    calm: 0.8,
+    streak: 0.3,
+    impasto: 0.6,
+    accent: 0.5,
     size: 0.95,
     length: 0.65,
     curl: 0.5,
@@ -299,6 +307,10 @@ export const STYLES: Record<StyleName, BrushStyle> = {
   // Few, big, flat strokes in a handful of values, over a red ground.
   Blocks: {
     ...PLAIN,
+    calm: 0.7,
+    streak: 0.4,
+    impasto: 0.6,
+    accent: 0.5,
     size: 1.7,
     length: 0.75,
     curl: 0,
@@ -323,6 +335,10 @@ export const STYLES: Record<StyleName, BrushStyle> = {
   // Flat strong colour inside drawn outlines.
   Contour: {
     ...PLAIN,
+    calm: 1,
+    streak: 0.3,
+    impasto: 0.4,
+    accent: 0.4,
     size: 1.1,
     length: 1.6,
     curl: 1,
@@ -344,6 +360,10 @@ export const STYLES: Record<StyleName, BrushStyle> = {
   // A few earth colours, thick lights, and shapes that melt into thin darks.
   Lamplit: {
     ...PLAIN,
+    calm: 1,
+    streak: 0.5,
+    impasto: 0.7,
+    accent: 0.7,
     size: 1.2,
     length: 1.1,
     curl: 0.6,
@@ -434,7 +454,7 @@ ${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textu
  ivec2 at=ivec2(gl_FragCoord.xy)*2;vec3 four[4];for(int i=0;i<4;i++)four[i]=texelFetch(ldr,min(at+ivec2(i&1,i>>1),ivec2(res)-1),0).rgb;
  level=max(level,3.*thin(uv,four,4));
  if(calm>0.){float behind=s.id<.5?9.:log(away(s.P))-texelFetch(focus,ivec2(0),0).r,plain=1.-smoothstep(.03,.14,c.w);
-  A=calm*max(smoothstep(.1,.7,behind),.45*plain);level*=1.-.7*A*(1.-smoothstep(.12,.4,edge));}   // from here on, z is how quiet it is here
+  A=calm*max(smoothstep(.1,.7,behind),.75*plain)*(1.-smoothstep(.06,.25,max(edge,b.w)));level*=1.-.7*A;}   // from here on, z is how quiet it is here
  o0=vec4(normalize(d+1e-9),A,textureLod(ldr,uv,2.).a<.02?-1.:level*detail);   // below 0: nothing here to paint, only the page behind the canvas
 }`,
     { ...surf(), ten: t, ldr: t, thinPx: 5, swirl: 0, worldScale: 1, smallPx: 16, detail: 1, calm: 0, focus: t },
@@ -463,7 +483,7 @@ ${THIN}// The flow at a screen position, laid onto the surface there: the direct
 vec3 laid(float t,S s){vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
 vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;return laid(.5*atan(d.y,d.x),s);}
-float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;if(d<0.)return 0.;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);if(calm>0.){float g=1.+.7*textureLod(flow,uv,0.).z;k/=g*g;}return 4.*coverage*k;}
+float want(vec2 uv,int L){float d=textureLod(flow,uv,0.).w;if(d<0.)return 0.;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);if(calm>0.){float g=1.+.7*textureLod(flow,uv,0.).z;k/=1.+.75*(g*g-1.);}return 4.*coverage*k;}
 // How surely this is just inside an outline. Across a flat surface 1/distance changes evenly, so a dip on either side means
 // that something further away begins there. A bare picture has no distances: there, take the darker side of a colour edge.
 float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w-back);S s=surf(uv);float e=0.,r=linePx*(1.-.45*smoothstep(1.8,2.8,textureLod(flow,uv,0.).w));   // finer on small shapes
@@ -685,7 +705,7 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
  c*=mix(1.,d,.62);c+=max(0.,sp-.42)*.10*relief;
  if(impasto>0.){float top=texture(hgt,v).r,dark=0.;   // paint between here and the lamp, higher than its light
   for(int i=1;i<=5;i++){float k=float(i)*1.1*unit;dark=max(dark,texture(hgt,v+vec2(-.65,.76)*k*e).r-top-.045*float(i));}
-  c*=1.-impasto*min(.38,dark*1.2*relief);c+=impasto*relief*.16*smoothstep(.5,1.1,top)*max(0.,d-1.)*(.3+c);}
+  c*=1.-impasto*min(.38,dark*1.2*relief)*(1.-.6*smoothstep(.7,1.,y));c+=impasto*relief*.16*smoothstep(.5,1.1,top)*max(0.,d-1.)*(.3+c);}
 float a=see?textureLod(ldr,v,0.).a:1.;o0=vec4(clamp(c,0.,1.)*a,a);}`,
     { col: t, hgt: t, ldr: t, see: false, res: new V2(), relief: 1, sat: 1, warm: 0, canvas: 0.5, unit: 1, impasto: 0 },
   );
@@ -876,11 +896,11 @@ void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_Ins
  vec4 b=texelFetch(s1,ij,0),c=texelFetch(s2,ij,0);bool top=(z8&4)>0,inked=b.w>=1.;b.w=fract(b.w);float lay=0.;
 #ifdef LOOK
  float quiet=0.;vec2 at0=proj(a.xyz).xy;if(calm>0.)quiet=textureLod(flow,at0,0.).z;
- // An accent: one in a few fine strokes, where it is much lighter or darker than what is around it.
- if(accent>0.&&L>1&&!inked&&fract(b.w*57.)<.16){float y=luma(b.rgb),up=0.,down=0.,id=floor(texelFetch(gNear,ivec2(clamp(at0,0.,.99999)*res),0).y);
-  for(int i=0;i<4;i++){float w=float(i)*.7854;vec2 o=vec2(cos(w),sin(w))*widthPx*1.1/res;vec2 e=vec2(1.);bool same=true;
-   for(int j=0;j<2;j++){vec2 u=at0+o*(float(j)*2.-1.);same=same&&floor(texelFetch(gNear,ivec2(clamp(u,0.,.99999)*res),0).y)==id;e[j]=y-luma(textureLod(ldr,u,log2(max(1.,widthPx*.25))).rgb);}
-   if(same&&id>.5){up=max(up,min(e.x,e.y));down=max(down,min(-e.x,-e.y));}}
+ // An accent: one in a few fine strokes, on a light or a dark that the form makes. On a flat surface it would be a pattern.
+ if(accent>0.&&L==2&&!inked&&fract(b.w*57.)<.16){float y=luma(b.rgb),up=0.,down=0.,id=floor(texelFetch(gNear,ivec2(clamp(at0,0.,.99999)*res),0).y);vec3 N0=texelFetch(gNor,ivec2(clamp(at0,0.,.99999)*res),0).xyz;
+  for(int i=0;i<4;i++){float w=float(i)*.7854;vec2 o=vec2(cos(w),sin(w))*widthPx*1.1/res;vec2 e=vec2(1.);bool same=true;float bent=1.;
+   for(int j=0;j<2;j++){vec2 u=at0+o*(float(j)*2.-1.);ivec2 k=ivec2(clamp(u,0.,.99999)*res);same=same&&floor(texelFetch(gNear,k,0).y)==id;bent=min(bent,max(byColour,1.-dot(N0,texelFetch(gNor,k,0).xyz)));e[j]=y-luma(textureLod(ldr,u,log2(max(1.,widthPx*.25))).rgb);}
+   if(same&&id>.5){bent=smoothstep(.0015,.012,bent);up=max(up,bent*min(e.x,e.y));down=max(down,bent*min(-e.x,-e.y));}}   // it must turn away on both sides
   // Only where light changes gently: a sharp change is a pattern, not form.
   lay=accent*(up>down?smoothstep(.02,.08,up)*(1.-smoothstep(.16,.26,up)):-.7*smoothstep(.05,.13,down)*(1.-smoothstep(.2,.3,down)))*(1.-quiet);}
 #endif
@@ -894,7 +914,9 @@ void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_Ins
  float g=exp2((c.w*2.-1.)*1.57*variety);W*=g;Ln*=g;
  if(inked)W*=.65;   // a line, not a dab
 #ifdef LOOK
- W*=(1.+.7*quiet)*(1.+.5*abs(lay));Ln*=(1.+.7*quiet)*(1.+.7*abs(lay));
+ // Calm strokes are broader, but not where they would reach across a change of color, such as the edge of a shadow.
+ float wide=quiet;if(wide>0.){float off=0.;for(int i=0;i<4;i++){vec2 u=q.xy+(i<2?t*Ln*1.5:vec2(-t.y,t.x)*W*1.5)*(i%2==0?1.:-1.)/res;off=max(off,distance(textureLod(ldr,u,2.).rgb,b.rgb));}wide*=1.-smoothstep(.05,.14,off);}
+ W*=(1.+.7*wide)*(1.+.5*abs(lay));Ln*=(1.+.7*wide)*(1.+.7*abs(lay));
 #endif
  bool thin=L==3&&mk==1.;if(thin){W=max(W,1.2);Ln*=2.;}   // laid on a line or a dot of the picture
  Ln=max(Ln,W*1.1);
@@ -919,7 +941,7 @@ void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_Ins
  float light=smoothstep(.15,.8,luma(seen));
  spill+=lost*widthPx*k*1.5*(1.-smoothstep(.05,.2,distance(textureLod(ldr,q.xy,log2(max(2.,widthPx*1.2))).rgb,seen)));
  thick*=mix(1.,.3+1.1*light,max(body,impasto))*(1.-.6*quiet)*(1.+.8*abs(lay));
- b.rgb=mixed(seen,h42(vec2(b.w*631.,c.w*241.))-.5);
+ b.rgb=mixed(seen,(h42(vec2(b.w*631.,c.w*241.))-.5)*(1.-.6*quiet));
  if(lay!=0.)b.rgb=clamp(lay>0.?mix(b.rgb,b.rgb*1.15+vec3(.17,.15,.11),lay):b.rgb*(1.+.45*lay),0.,1.);
 #endif
  vA=uvec3(packUnorm2x16(q.xy*.5+.25),packHalf2x16(vec2(a.w,spill)),packHalf2x16(vec2(thick,place)));
@@ -932,9 +954,9 @@ void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_Ins
  vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
 #ifdef LOOK
  // The second color on the brush: what lies at the end of its way, and a warmer or cooler, lighter or darker mix of its own.
- vec3 two=col;if(streak>0.&&!inked){vec3 there=mixed(textureLod(ldr,q.xy+t*Ln*1.3/res,max(0.,log2(widthPx*k)-1.5)).rgb,h42(vec2(b.w*631.,c.w*241.))-.5),off=there-col;
+ vec3 two=col;if(streak>0.&&!inked){vec3 there=mixed(textureLod(ldr,q.xy+t*Ln*1.3/res,max(0.,log2(widthPx*k)-1.5)).rgb,(h42(vec2(b.w*631.,c.w*241.))-.5)*(1.-.6*quiet)),off=there-col;
   off*=1.-smoothstep(.12,.3,length(off));float warm=r.w>0.?1.:-1.;
-  two=col+streak*(off+(neat*(.12+.88*y)*(warm*vec3(.17,.02,-.18)+(r.x>0.?.13:-.13))));neat*=1.-.35*streak;}
+  two=col+streak*(off+(neat*(.12+.88*y)*(1.-.6*smoothstep(.75,1.,y))*(warm*vec3(.17,.02,-.18)+(r.x>0.?.13:-.13))));neat*=1.-.35*streak;}
 #endif
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);vB=uvec2(packed(col),bytes(own));
 #ifdef LOOK
@@ -1577,7 +1599,8 @@ export class Painter {
     this.run(this.m.mBlur, this.ten, { src: this.tenB.texture, dir: new V2(0, unit / hh) });
     if (p.calm)
       this.run(this.m.mFocus, this.focus, { ...surf, ten: this.ten.texture, ease: this.wipe ? 1 : 1 - Math.exp(-dt * 1.5) });
-    this.run(this.m.mFlow, this.flow, {
+    const steer = (calm: number) =>
+      this.run(this.m.mFlow, this.flow, {
       ...surf,
       ten: this.ten.texture,
       ldr: frame.picture,
@@ -1585,15 +1608,17 @@ export class Painter {
       swirl: p.swirl,
       worldScale: frame.scale,
       detail: p.detail,
-      calm: p.calm,
+      calm,
       focus: this.focus.texture,
       smallPx: 16 * size * unit, // half the width of the window that looks for small shapes, in this target's pixels
-    });
+      });
+    steer(p.calm);
     const flow = this.flow.texture,
       ldr = frame.picture;
 
     if (view !== 'post') this.strokes(frame, surf, dt, unit, size);
     if (view !== 'strokes') {
+      if (p.calm) steer(0); // the filter needs what `calm` has replaced
       this.timer?.mark('Post filter');
       this.run(this.m.mKuw, this.kuw, {
         ldr,
@@ -1718,7 +1743,7 @@ export class Painter {
       this.mStroke.needsUpdate = this.mCore.needsUpdate = true;
     }
     this.bend((lengthPx * SIZES[0]) / unit);
-    for (const o of this.lines) o.visible = p.line > 0 || p.accent > 0;
+    this.lines.forEach((o, i) => (o.visible = p.line > 0 || (p.accent > 0 && i === 0))); // accents are fine strokes
     this.cores.forEach((o, layer) => (o.visible = layer < this.skipHidden));
     this.set(this.mStroke, {
       ...surf,

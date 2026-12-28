@@ -16,7 +16,8 @@ import './style.css';
 type SceneName = 'tabletop' | 'valley' | 'dancers' | 'garden' | 'glass' | 'campfire' | 'studio';
 type SliderKey =
   | ('size' | 'length' | 'swirl' | 'relief' | 'vary' | 'variety' | 'loose' | 'coverage' | 'repaint')
-  | ('mass' | 'tint' | 'broken' | 'line' | 'lost');
+  | ('mass' | 'tint' | 'broken' | 'line' | 'lost')
+  | ('calm' | 'streak' | 'impasto' | 'accent');
 type Synced<T extends HTMLElement> = T & { sync(): void };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -57,6 +58,10 @@ const SLIDERS: [SliderKey, string, number, number][] = [
   ['broken', 'Broken color', 0, 2],
   ['line', 'Outlines', 0, 1],
   ['lost', 'Lost edges', 0, 1],
+  ['calm', 'Calm background', 0, 1],
+  ['streak', 'Streaked color', 0, 1],
+  ['impasto', 'Heavy lights', 0, 1],
+  ['accent', 'Accents', 0, 1],
 ];
 const st: {
   view: View;
@@ -540,6 +545,8 @@ function start(): void {
       const focus = camera.position.distanceTo(ctl.target);
       effects = { page: new Effects(renderer, painter, cur.scene, camera, focus), paint };
     };
+    /** As painted before these four came in. */
+    const without = () => Object.assign(painter.p, { calm: 0, streak: 0, impasto: 0, accent: 0 });
     const one = (scene: SceneName, style: StyleName, name?: string, change?: () => void) =>
       timed(NAMES[scene], () => pickScene(scene), style, name, change);
     button.disabled = $<HTMLButtonElement>('share').disabled = manual = true;
@@ -587,6 +594,8 @@ function start(): void {
             painter.setSize(width, height);
           }),
           one('dancers', 'Dabs', 'no stroke variety', () => (painter.p.variety = 0)),
+          one('dancers', 'Dabs', 'no calm, streaks, heavy lights or accents', without),
+          one('dancers', 'Swirl', 'no calm, streaks, heavy lights or accents', without),
           one('dancers', 'Dabs', 'half coverage', () => (painter.p.coverage = 0.5)),
           one('dancers', 'Dabs', 'half the pixels', () => painter.setSize(width * Math.SQRT1_2, height * Math.SQRT1_2)),
           ...LEVELS.slice(1).map((_, i) => one('dancers', 'Dabs', `quality level ${LEVELS.length - 1 - i}`, () => setLevel(i + 1))),
