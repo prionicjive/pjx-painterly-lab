@@ -171,7 +171,7 @@ If no scene is left, or it went into a texture that was then shown smaller than 
 
 - `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most. `src/speed-report.ts` shows the results in the panel and copies them as Markdown.
 - `tools/examples.mjs` paints three.js's own example pages, untouched, from a checkout of three.js. Use it after changing `src/surfaces.ts` or the way a frame is drawn. It wraps pages that draw in several steps in `Painterly.paint`. `--as page` does so for all, and `--as picture` hides the scene.
-- `tools/quality.mjs` runs the automatic quality against made-up devices, in a second and without painting. Use it after changing `src/quality.ts`. `COST` in it is a guess until the levels are timed on real GPUs.
+- `tools/quality.mjs` runs the automatic quality against made-up devices, in a second and without painting. Use it after changing `src/quality.ts`. `COST` in it fits an M5 laptop. Phones have not been timed.
 - `tools/capture.mjs` paints fixed scenes in a headless browser, saves pictures, and prints coverage, stroke counts and the slide score. It counts `layers` with `skipHidden` at 0. It rewrites shader text to measure bare canvas, so it can break when the last lines of `mUnder` or `mStroke` change.
 
 ## The lab page
