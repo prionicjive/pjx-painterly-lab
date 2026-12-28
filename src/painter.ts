@@ -501,8 +501,8 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-
    if(mark&&e1>=tol){for(int i=0;i<9;i++){S o=surf(q1+(vec2(i%3,i/3)-1.)/res);float e=o.id<.5?1e9:distance(o.P-o.D,P);if(e<e1){e1=e;s1=o;D=o.D;}}}   // it may be missing from this pixel only
    // A small or fast shape may have left its old place within one frame, so that something else is seen there now. Look around
    // for it. Whatever is found counts only if it was where this stroke was, so a wrong guess does no harm.
-   if(byColour<=0.&&e1>=tol)for(int i=0;i<24&&e1>=tol;i++){float t=(float(i)+.5*float(i>>3))*.7854;S o=surf(q+vec2(cos(t),sin(t))*reach*(i<8?1.:i<16?2.5:6.)/res);
-    if(o.id<.5||dot(o.D,o.D)==0.)continue;o=surf(proj(P+o.D).xy);float e=o.id<.5?1e9:distance(o.P-o.D,P);
+   if(byColour<=0.&&e1>=tol)for(int i=0;i<24&&e1>=tol;i++){float t=(float(i)+.5*float(i>>3))*.7854;vec3 M=texelFetch(gDis,ivec2(clamp(q+vec2(cos(t),sin(t))*reach*(i<8?1.:i<16?2.5:6.)/res,0.,.99999)*vec2(textureSize(gDis,0))),0).xyz;
+    if(dot(M,M)==0.)continue;S o=surf(proj(P+M).xy);float e=o.id<.5?1e9:distance(o.P-o.D,P);
     if(e>=tol&&e<1e8){o=surf(proj(P+o.D).xy);e=o.id<.5?1e9:distance(o.P-o.D,P);}if(e<e1){e1=e;s1=o;D=o.D;}}
    // Moved in a way that three.js does not tell, as by a scene's own shader, or its parts change places: stay on what is here now.
    // Not for a finished picture: that is a flat sheet, where the place is always right, so lost strokes would stick to the screen.
@@ -740,11 +740,13 @@ function makeStrokes() {
       SURF +
       CELL +
       LAYER +
-      `in vec3 position;uniform sampler2D s0;
+      `in vec3 position;uniform sampler2D s0,gNear;
 void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFetch(s0,ij,0);int L=layerOf(ij.y);vec3 q=proj(a.xyz);gl_PointSize=1.;
  if(a.w<=0.||q.z<=0.||any(lessThan(q.xy,vec2(0.)))||any(greaterThanEqual(q.xy,vec2(1.)))){gl_Position=vec4(9.,9.,9.,1.);return;}
- // Paint that something has just passed in front of does not fill the place for what is there now.
- S s=surf(q.xy);if(s.id>.5&&q.z>proj(s.P).z+2.*length(s.D)+pxW*q.z*6./max(.2,dot(s.N,normalize(cam-s.P)))){gl_Position=vec4(9.,9.,9.,1.);return;}
+ // Paint that something has just passed in front of does not fill the place for what is there now. Most
+ // strokes are not covered, and one small read shows that. The rest is only worked out for the others.
+ vec2 there=texelFetch(gNear,ivec2(clamp(q.xy,0.,.99999)*vec2(textureSize(gNear,0))),0).xy;
+ if(there.y>.5&&q.z>there.x+pxW*q.z*5.99){S s=surf(q.xy);if(q.z>proj(s.P).z+2.*length(s.D)+pxW*q.z*6./max(.2,dot(s.N,normalize(cam-s.P)))){gl_Position=vec4(9.,9.,9.,1.);return;}}
  gl_Position=vec4((vec2(cellTexel(q.xy,L))+.5)/vec2(2048.,512.)*2.-1.,0.,1.);}`,
     `precision highp float;out vec4 o;void main(){o=vec4(1.);}`,
     {
@@ -754,6 +756,7 @@ void main(){ivec2 ij=ivec2(gl_InstanceID%${N},gl_InstanceID/${N});vec4 a=texelFe
       rays: new THREE.Matrix3(),
       cam: new V3(),
       s0: null,
+      gNear: null,
       rows: new THREE.Vector4(),
       spacing: new THREE.Vector4(),
       coverage: 1,
@@ -1560,7 +1563,8 @@ export class Painter {
       spacing = new THREE.Vector4(...SPACING).multiplyScalar(s * unit),
       hex = (c: number) => new THREE.Color().setHex(c, THREE.LinearSRGBColorSpace); // display colours, as in the picture
     const [cur, nxt] = this.state;
-    this.set(this.mCount, { ...surf, s0: cur.textures[0], rows, spacing, coverage });
+    this.run(this.m.mNear, this.near, surf);
+    this.set(this.mCount, { ...surf, s0: cur.textures[0], gNear: this.near.texture, rows, spacing, coverage });
     const cc = r.getClearColor(new THREE.Color()),
       ca = r.getClearAlpha();
     r.setClearColor(0, 0);
@@ -1603,7 +1607,6 @@ export class Painter {
     this.before = frame.viewProjection.clone();
     this.state = [nxt, cur];
     this.timer?.mark('Draw strokes');
-    this.run(this.m.mNear, this.near, surf);
     r.setRenderTarget(this.paint);
     r.clear(false, true, false);
     this.run(this.m.mUnder, this.paint, {
