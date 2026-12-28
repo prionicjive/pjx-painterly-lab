@@ -82,13 +82,13 @@ float turned(vec2 m){if(still||!hasMotion)return 0.;float r=2.,s=0.,n=0.;
   if(length(d)<.35*r){s+=(o.x*d.y-o.y*d.x)/(r*r);n++;}}
  return n<3.?0.:s/n;}
 void main(){vec2 m=moved(),q=uv-m/res;float spin=turned(m);
- if(!hasDepth){vec3 P=at(uv,1.);o0=vec4(P,1.);o1=vec4(0.,0.,1.,1.);o2=vec4(P-at(q,1.),spin);return;}
+ if(!hasDepth){vec3 P=at(uv,1.);o0=vec4(P,1.);o1=vec4(0.,0.,1.,0.);o2=vec4(P-at(q,1.),spin);return;}
  float z=zAt(depth,uv),z0=still?z:zAt(depthWas,q);if(abs(z0-z)>.08*z)z0=z;            // the last frame shows something else there
  vec3 P=at(uv,z);vec2 e=1./res;
  vec2 l=uv-vec2(e.x,0.),r=uv+vec2(e.x,0.),d=uv-vec2(0.,e.y),u=uv+vec2(0.,e.y);
  float zl=zAt(depth,l),zr=zAt(depth,r),zd=zAt(depth,d),zu=zAt(depth,u);                  // the nearer neighbour is on the same surface
  vec3 X=abs(zl-z)<abs(zr-z)?P-at(l,zl):at(r,zr)-P,Y=abs(zd-z)<abs(zu-z)?P-at(d,zd):at(u,zu)-P,n=normalize(cross(X,Y));
- if(dot(n,P)>0.)n=-n;o0=vec4(P,1.);o1=vec4(n,1.);o2=vec4(P-at(q,z0),spin);}`;
+ if(dot(n,P)>0.)n=-n;o0=vec4(P,1.);o1=vec4(n,0.);o2=vec4(P-at(q,z0),spin);}`;
 
 const TAKE = `uniform sampler2D src;uniform bool margin;
 void main(){vec2 q=margin?uv:(uv-.5)*float(${OVER})+.5;q=1.-abs(1.-abs(q));o0=vec4(texture(src,q).rgb,1.);}`;
