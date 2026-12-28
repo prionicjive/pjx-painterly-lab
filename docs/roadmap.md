@@ -9,7 +9,7 @@ Started 27 December 2026. Reasons marked "expected" have not been measured.
 3. **Put detail where it matters. Done.** A finest brush goes on small shapes, and quiet areas get broader strokes. It is chosen from edges in colour, normals and depth, not from distance: a far-off crowd of small shapes still gets fine strokes.
 4. **Turn strokes with their surface. Done.** Strokes slip less than half as far in angle on the dancers and no longer swap ends, but the paint pattern holds only about as well as before. See the technique notes.
 5. **Draw strokes more cheaply. Goal met.** On an M5 laptop, Swirl went from 51 to about 81 fps and small brushes from 54 to about 74, against a goal of 60. What is left to try:
-   - With small brushes, most of the cost is now working out the strokes, not filling pixels. Empty slots and fully buried strokes are still worked out.
+   - With small brushes, much of the cost is per stroke. **Started:** less data per stroke corner, fewer corners, and no repeated lookups where nothing moves took them from 62 to 72 fps, where later additions had slowed them again. See "Cheaper small brushes" in the technique notes. Empty slots and fully buried strokes are still worked out.
    - Dropping 4x MSAA on the scene pass saves about 1 ms on an M5 laptop. Check edges before doing it.
 
 ## Next: larger work

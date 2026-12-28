@@ -520,6 +520,11 @@ function start(): void {
             painter.p.size = 0.6;
             painter.skipHidden = 0;
           }),
+          // How much of the cost of small brushes is in the strokes themselves, rather than in filling pixels.
+          one('dancers', 'Dabs', 'brush size 0.6, half the pixels', () => {
+            painter.p.size = 0.6;
+            painter.setSize(width * Math.SQRT1_2, height * Math.SQRT1_2);
+          }),
           // The same scene with one thing changed at a time, to show what costs the most.
           one('dancers', 'Dabs', 'not painted', () => (st.view = 'scene')),
           one('dancers', 'Dabs', 'no smoothing', () => {
