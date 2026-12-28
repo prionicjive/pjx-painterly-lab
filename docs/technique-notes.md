@@ -579,20 +579,25 @@ FreeDoom, walking, 30 pictures from the screen alone, Dabs, 640 x 360. "Color" i
 
 | Painted from | Pages | Bare canvas | Color | Stay |
 |---|---|---|---|---|
-| The finished picture and its scene | @P | @PB | @PO | @PS |
-| The finished picture alone | @Q | @QB | @QO | @QS |
+| The finished picture and its scene | 33 | 0.1% | 4.1 | 94% |
+| The finished picture alone | 5 | 0.0% | 3.5 | 95% |
 | One `render` call, as before | 1 | 0% | 4.4 | 98% |
 
-- All 26 effect pages (`webgl_postprocessing*`) that draw in several steps work, among them bloom on chosen objects only, blur by distance, outlines, ambient occlusion, reflections, pixelation and halftone dots.
+- The 26 effect pages among them (`webgl_postprocessing*`) all work, with bloom on chosen objects only, blur by distance, outlines, ambient occlusion, reflections, pixelation and halftone dots.
 - Views side by side, such as webgl_multiple_views, have no one camera and are painted from the picture alone.
 
 Does the paint still hold to its surfaces? Ballroom and Valley with blur by distance and glow, `tools/capture.mjs --effects`, Dabs, 480 x 270:
 
 | | Bare canvas | Layers | Follows | Slide | Usual slip / worst tenth |
 |---|---|---|---|---|---|
-@T
+| Ballroom, no effects | 0.4% | 17.4 | 0.50 | 0.00 | 1.6 / 8.3° |
+| Ballroom, effects | 0.4% | 17.5 | 0.48 | 0.01 | 1.7 / 8.2° |
+| Ballroom, effects, from the picture alone | 0.1% | 18.1 | 0.08 | 0.00 | 5.5 / 17.2° |
+| Valley, no effects | 0.2% | 18.5 | 0.53 | 0.01 | 2.2 / 6.4° |
+| Valley, effects | 0.3% | 18.5 | 0.54 | 0.00 | 2.6 / 7.8° |
+| Valley, effects, from the picture alone | 0.1% | 18.5 | 0.20 | 0.00 | 2.0 / 7.5° |
 
-- Yes: with effects it holds as well as without, and much better than from the picture alone.
+- Yes. With effects it holds about as well as without. From the picture alone it follows far less, and on the dancers it slips three times as much.
 
 What stays unfixed:
 
