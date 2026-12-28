@@ -396,7 +396,33 @@ Same tool as above, 480 x 270, Dabs, scene and camera moving.
 - The daisies in Tabletop now show some of their yellow in Contour, for the same reason as the grass.
 - Glass was looked at in all styles but Contour. Its rims are weakest in Blocks, whose strokes are large, and over the checked cloth.
 - A bare picture has no glass or distances to read, so only the spokes part applies there.
-- Frame time has not been measured. The added work is mostly for strokes on thin lines, for strokes on glass, and one more surface read for each possible outline.
+- The added work is mostly for strokes on thin lines, for strokes on glass, and one more surface read for each possible outline.
+
+Frame time on the M5 laptop at 1718 x 1222, one run. "Before" is the run in "Cheaper small brushes", so it is not back to back. Ballroom and Dabs unless noted. Not timed on the RTX 4080.
+
+| Whole frame, ms (frames a second) | Before | After |
+|---|---|---|
+| Size 0.6 | 14.0 (72) | 14.4 (70) |
+| Size 1 | 10.2 (98) | 10.4 (96) |
+| Swirl | 13.5 (74) | 13.9 (72) |
+| Sunlit | 9.6 (104) | 10.0 (100) |
+| Blocks | 7.7 (130) | 7.9 (126) |
+| Contour | 13.5 (74) | 13.6 (73) |
+| Lamplit | 10.9 (92) | 11.3 (89) |
+| Tabletop | 9.5 (105) | 9.6 (104) |
+| Valley | 9.1 (110) | 9.6 (104) |
+| Garden | 10.7 (93) | 11.1 (90) |
+| Glass | 10.9 (92) | 11.3 (88) |
+| Campfire | 9.9 (101) | 9.9 (101) |
+| Studio | 9.7 (104) | 9.9 (101) |
+| Portrait | 8.1 (123) | 8.2 (122) |
+| Knight | 8.9 (113) | 9.0 (112) |
+| Flowers | 9.5 (106) | 9.8 (102) |
+| Chess | 12.1 (83) | 12.3 (81) |
+| Tokyo | 11.0 (91) | 11.2 (89) |
+| Lantern | 7.6 (131) | 7.7 (130) |
+
+- Frames took 2% longer on average, and at most 5% (Valley). With runs at different times, part of that may be chance. Everything timed at its usual settings passes 60 fps.
 
 ## Ideas, not yet tried
 
