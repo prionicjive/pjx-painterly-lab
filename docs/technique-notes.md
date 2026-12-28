@@ -231,7 +231,7 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 - Lamplit's higher slide score is probably the canvas texture under its thin darks, which is fixed to the screen. This was not isolated.
 - The bare rim behind fast figures shows more where the canvas colour is strong, as in Blocks.
 - They also work from a finished picture alone, with coverage as good. Contour then gets fewer and thinner lines, only where the colour changes strongly.
-- Not timed on a real GPU yet. The speed test includes all four. Contour has the most paint per pixel, so it should be the slowest.
+- All four pass 60 fps on the M5 laptop. Ballroom at 1718 x 1222, one run, with the fix below: Blocks 7.3 ms (137 fps), Sunlit 9.5 (105), Dabs 10.0 (100), Lamplit 10.6 (95), Contour 11.9 (84), Swirl 13.3 (75). Not timed on the RTX 4080.
 
 ## Filling what a moving shape uncovers
 
@@ -246,7 +246,7 @@ Frame time on the M5 laptop at 1718 x 1222, back to back, one run each. The new 
 - The rim behind a moving figure came from counting strokes by screen cell: the figure's own strokes fill the cell, so the strip beside it looked full. Empty slots now also try 12 random places for canvas left bare in the last frame, and those strokes start half laid.
 - Layers, stroke counts, slide, follows and slip did not change (Dabs in Ballroom and Valley, Blocks and Contour in Ballroom).
 - Outlines on moving figures are fuller, because strokes now take the ink colour about three times faster and lines on small shapes are slightly thicker. They still break in places.
-- Not timed on a real GPU. Only empty slots do the extra work, so the cost should be small.
+- Frame time on the M5 laptop, one run, against the run in "Skipping buried paint" about an hour and a half earlier: Dabs at size 1 took 2% longer in the three scenes (Ballroom 10.0 against 9.8 ms), Swirl 7% (13.3 against 12.4) and Dabs at size 0.6 11% (15.0 against 13.5). The runs were not back to back, so how much of this is the change is not known. A likely cause with small brushes is the extra places that each empty slot tries. Everything still passes 60 fps.
 
 ## Ideas, not yet tried
 
