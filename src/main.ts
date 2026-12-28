@@ -420,10 +420,11 @@ function start(): void {
   }
   /** Set only by the speed test, to draw as a page with effects would. */
   let effects: { page: Effects; paint: boolean } | null = null;
+  let search = true; // off only in the speed test
   function tick(dt: number) {
     if (shared) {
       if (!manual && shared.reshaped()) size();
-      outside.paint(shared, dt, st.view, st.split, manual);
+      outside.paint(shared, dt, st.view, st.split, manual ? search : undefined);
       return;
     }
     if (st.play) time += dt;
@@ -453,24 +454,31 @@ function start(): void {
       out = $('timings'),
       report = $('report'),
       view = st.view,
-      setup = () => {
+      setup = (look: boolean) => () => {
         st.view = 'strokes';
+        search = look;
         painter.repaint();
       };
     button.disabled = manual = true;
     setLevel(0);
     report.replaceChildren();
     try {
-      const result = await speedTest([{ name: `Your window, ${st.style}`, split: true, setup }], {
-        frame(dt, timed) {
-          if (shared !== it) throw new Error('The window was closed during the test. Please try again.');
-          painter.timer = outside.reader.timer = timed ? gpu : null;
-          tick(dt);
+      const result = await speedTest(
+        [
+          { name: `Your window, ${st.style}`, split: true, setup: setup(true) },
+          { name: 'Without looking for motion', setup: setup(false) },
+        ],
+        {
+          frame(dt, timed) {
+            if (shared !== it) throw new Error('The window was closed during the test. Please try again.');
+            painter.timer = outside.reader.timer = timed ? gpu : null;
+            tick(dt);
+          },
+          finish,
+          timer: gpu,
+          progress: (text) => (out.textContent = text),
         },
-        finish,
-        timer: gpu,
-        progress: (text) => (out.textContent = text),
-      });
+      );
       out.textContent = '';
       showReport(
         report,
@@ -485,6 +493,7 @@ function start(): void {
       out.textContent = (e as Error).message;
     }
     painter.timer = outside.reader.timer = null;
+    search = true;
     if (st.view === 'strokes') st.view = view;
     button.disabled = manual = false;
     size();

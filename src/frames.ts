@@ -47,7 +47,9 @@ function start(): void {
     style: StyleName = 'Dabs',
     quality: QualityName = 'auto',
     time = 0,
-    manual = false;
+    manual = false,
+    search = true, // off only in the speed test
+    compare = false; // the speed test paints the test scene, though a picture is shared
 
   function size(): void {
     const box = $('stage').getBoundingClientRect(),
@@ -71,9 +73,9 @@ function start(): void {
   }
 
   function tick(dt: number): void {
-    if (source) {
+    if (source && !compare) {
       if (!manual && source.reshaped()) size();
-      outside.paint(source, dt, view, 0.5, manual); // the speed test looks for motion in every frame, new or not
+      outside.paint(source, dt, view, 0.5, manual ? search : undefined); // the speed test looks for motion in every frame, new or not
       return;
     }
     time += dt;
@@ -183,18 +185,29 @@ function start(): void {
       },
     });
     try {
-      const show = (name: string): SpeedCase => ({
+      const show = (name: string, split = false, change = () => {}): SpeedCase => ({
         name,
-        split: true,
+        split,
         setup() {
           view = 'strokes';
+          search = true;
+          compare = false;
+          change();
           reader.reset();
           painter.repaint();
         },
       });
       const result = await speedTest(
         shared
-          ? [show('Painted')]
+          ? [
+              show('Painted', true),
+              show('Without looking for motion', false, () => (search = false)),
+              show('Test scene instead, same size and brush', false, () => {
+                compare = true;
+                blinkers.given = 'scene';
+                time = 0;
+              }),
+            ]
           : [
               ...(Object.keys(GIVEN) as Given[]).map((g) => one(GIVEN[g], () => setGiven(g))),
               one('Not painted', () => (view = 'scene')),
@@ -223,7 +236,10 @@ function start(): void {
           ...result,
           title: `${what}, painted at ${canvas.width} × ${canvas.height}`,
           notes: shared
-            ? ['This is painting alone. The game drawing itself and the browser capturing it are extra.']
+            ? [
+                'This is painting alone. The game drawing itself and the browser capturing it are extra.',
+                'A game that is running shares the GPU, which slows all three. The test scene shows by how much.',
+              ]
             : [],
         },
         gl,
@@ -233,6 +249,13 @@ function start(): void {
     }
     painter.timer = reader.timer = null;
     view = kept.view;
+    search = true;
+    compare = false;
+    blinkers.given = kept.given;
+    if (shared) {
+      reader.reset();
+      painter.repaint();
+    }
     if (!shared) {
       setStyle(kept.style);
       painter.p.size = kept.size;

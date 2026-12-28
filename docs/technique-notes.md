@@ -129,7 +129,21 @@ The painted result, from the picture alone, Dabs, 480 x 270, `tools/capture.mjs 
 - **What is left is walking and circling.** Near things then move differently from far ones, and one set of numbers cannot describe both. Valley got slightly worse when swinging round it.
 - Tried and dropped: a second set of numbers fitted to whatever the first does not explain, such as a floor beside a wall. Each spot picked between them from its neighbors. It was no better on any clip.
 - Tried and dropped: pulling every match towards the whole view's move. When the first fit was poor, it kept confirming itself.
-- **Frame time is not measured.** The search gains 14 very small passes and one at its finest size (up to about 300 pixels high). The speed test on `frames.html` shows them under "Read picture", which was 0.42 ms on the RTX 4080 before. Painting a scene does not use any of this.
+- The search gained 15 very small passes and one at its finest size (up to about 300 pixels high). Painting a scene does not use any of this.
+
+**Frame time.** On the M5 laptop, a shared screen (3420 x 2210, painted at 1803 x 1165) in Dabs took 24.0 ms, or 42 fps, in one run. Ballroom takes about 11.3 ms there with the same number of pixels. That run cannot tell how much of the extra 13 ms is the motion search and how much is the GPU being shared with whatever was on the screen. Not timed on the RTX 4080 since the search changed.
+
+The search was then trimmed. Matching small patches at the finest level was about half of its work, so that level now tries fewer moves, sharpens once instead of three times and passes over flat places. The 561 shifts are skipped while the last answer still fits. On a CPU renderer, which only counts the arithmetic, the search takes about a quarter less time.
+
+| | Before trimming | After |
+|---|---|---|
+| Motion error, 15 scene clips, typical / worst tenth | 0.46 / 1.78 px | 0.46 / 1.78 px |
+| Motion error, 4 FreeDoom clips, typical / worst tenth | 0.74 / 5.95 px | 0.79 / 6.27 px |
+| Turning, follows: Tabletop / Valley / Ballroom | 0.51 / 0.56 / 0.49 | 0.54 / 0.55 / 0.49 |
+| Swinging, follows: Tabletop / Valley / Ballroom | 0.22 / 0.21 / 0.13 | 0.22 / 0.19 / 0.11 |
+
+- The trimmed search has not been timed on a real GPU. The speed test on `frames.html` now also times painting the window without looking for motion, and the test scene in its place, which shows how much the window itself slows the GPU.
+- Tried and dropped: making the same cuts one level coarser too. The worst tenth on plain places got about 17% worse.
 
 ## Frame time
 
@@ -503,7 +517,7 @@ Frame time on the M5 laptop, Ballroom in Dabs at 1718 x 1222, one run, with all 
 | 2 | 5.3 (190) | 53% |
 | 1 | 3.9 (257) | 65% |
 
-- Not tried on a real phone, where the scene, pixels and strokes may weigh differently.
+- On a real phone, Taylor's Pixel 10a, the live site feels good and stays at level 5. That is how it felt: frame times on phones have not been measured.
 - In the same run, Dabs at size 0.6 took 17.2 ms (58 fps), just short of 60. Auto only steps in below about 52 fps, so it leaves that alone.
 
 ## In other projects
