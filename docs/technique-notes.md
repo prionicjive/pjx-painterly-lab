@@ -503,7 +503,7 @@ Frame time on the M5 laptop, Ballroom in Dabs at 1718 x 1222, one run, with all 
 | 2 | 5.3 (190) | 53% |
 | 1 | 3.9 (257) | 65% |
 
-- Not tried on a real phone, where the scene, pixels and strokes may weigh differently.
+- On a Pixel 10a the live site feels good and stays at level 5 of 5 (Taylor, 28 December). Its frame times have not been measured.
 - In the same run, Dabs at size 0.6 took 17.2 ms (58 fps), just short of 60. Auto only steps in below about 52 fps, so it leaves that alone.
 
 ## In other projects
@@ -726,6 +726,38 @@ The same laptop and size, later that day, two minutes apart, one run each. "Befo
 - At their usual settings, scenes, styles and models take 2% less on average, from 10% less (Garden) to 3% more (Lantern). That is close to chance for one run each: the unpainted scene, which did not change, took 5% less.
 - Swirl still has the least to spare, at 67 fps.
 - The quality levels are also slightly faster: 9.3, 6.9, 5.2 and 3.9 ms at levels 4 to 1, against 9.5, 7.2, 5.3 and 4.0.
+
+## Small brushes, second round
+
+28 December 2026. Dabs at size 0.6 took 15.8 ms on the M5 laptop. Halving the pixels only brings that to 12.0, so much of the cost does not depend on resolution. **Frame time after these changes has not been measured yet**, and neither has how much each one gives.
+
+- **Strokes go to the GPU in rows of 256.** Each stroke used to be an instance of its own with 4 to 18 corners, and GPUs are known to handle such small instances poorly. The strokes are also counted this way. The picture is identical, byte for byte.
+- **Fewer corners.** The medium brush made up almost half of all corners at size 0.6, because it is drawn twice and in 4 pieces. Strokes up to 24 px long (in 800ths of the height) now bend in 2 pieces, not 4. That is the medium brush at size 0.6 and the fine one at size 1.
+- **Tighter strokes.** The outer 6% of the brush texture is clear, but its pixels were still worked out. Strokes now end there.
+- **A brush texture shaped like a stroke.** Its cells were square, so the GPU had to read several places along each stroke to stay sharp. They are now twice as long as wide. Alone this made the paint about 4% softer (contrast between neighboring pixels), so it reads slightly sharper to make up for it: now 1% above the old value.
+- **One surface read, not three,** to see whether a fine stroke lies on glass. The picture is identical.
+
+Ballroom in Dabs at 800 x 450. "Shaded" is how many strokes run for each pixel in the visible pass, without and with the skipping of buried paint.
+
+| | Before | After |
+|---|---|---|
+| Corners, size 0.6 | 1,538,000 | 1,239,000 |
+| Corners, size 1 | 846,000 | 711,000 |
+| Shaded, size 0.6, no skipping | 21.3 | 18.8 |
+| Shaded, size 0.6 | 6.8 | 6.0 |
+
+`tools/capture.mjs`, 480 x 270, scene and camera moving:
+
+| Scene | Bare canvas, before / after | Layers, before / after | Follows, before / after | Slide, before / after | Usual slip, before / after |
+|---|---|---|---|---|---|
+| Ballroom, size 0.6 | 0.7 / 0.7% | 16.7 / 16.0 | 0.46 / 0.44 | 0.00 / 0.02 | 1.7 / 1.7° |
+| Valley, size 0.6 | 0.5 / 0.5% | 18.1 / 17.3 | 0.47 / 0.45 | 0.00 / 0.00 | 2.1 / 2.1° |
+| Portrait, size 0.6 | 0.3 / 0.3% | 16.0 / 15.3 | 0.48 / 0.49 | 0.00 / 0.01 | not measured |
+| Ballroom, size 1 | 0.4 / 0.4% | 17.3 / 16.9 | 0.51 / 0.51 | 0.01 / 0.00 | 1.7 / 1.7° |
+| Ballroom, Swirl | 0.0 / 0.0% | 40.2 / 39.4 | 0.43 / 0.42 | 0.02 / 0.02 | 1.6 / 1.6° |
+
+- In a still of Ballroom at size 0.6, 8% of the pixels differ by more than 8 levels of 255 and 0.9% by more than 24. That is individual bristles and stroke edges. The average color is the same, and side by side they look alike.
+- Tried and dropped: half as many medium strokes where fine ones cover them. It removed only a tenth of the medium strokes.
 
 ## Ideas, not yet tried
 
