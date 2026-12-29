@@ -957,7 +957,20 @@ Frame time on the M5 laptop at 1718 x 1222, one run each. "Before" is the run in
 
 - `follows` is measured on paint relief, which the Hokusai look does not have, so its score says little.
 - **Frame time**, M5 laptop at 1718 x 1222, one run, Ballroom: Wet 16.8 ms (59 fps), Swirl 15.8 (63), Contour 15.4 (65), Dabs 11.2 (90), and Dabs in the colors of a painting 11.7 (85). So Wet takes 6% longer than Swirl and just misses 60 fps. The colors cost 0.5 ms at most, which may be chance: Dabs took 12.6 ms when it ran again at the end, probably from heat, and the models, which ran just before that, took longer than in earlier runs too.
-- A whole look made from a painting, with its own stroke size and length, has not been timed on a real GPU yet. The speed test on the lab page now includes two, and a half-painted picture. On a CPU renderer, which only counts the arithmetic, "like Van Gogh" takes about as long as Swirl. The same test put Wet a fifth above Swirl, so it is only a rough guide.
+- **Whole looks, timed.** Same laptop and size, one run, 29 December, with everything up to "A real game" merged. All pass 60 fps, and Swirl stays the slowest style. The guess from a CPU renderer, that "like Van Gogh" takes about as long as Swirl, was a little high.
+
+| Ballroom | ms (frames a second) |
+|---|---|
+| Dabs, at the start and end of the run | 11.0 (91), 11.2 (89) |
+| Like Van Gogh's Wheat Field | 14.3 (70) |
+| Like Hokusai's Great Wave | 13.3 (75) |
+| Dabs in the colors of a painting | 11.2 (90) |
+| Dabs, half painted | 9.9 (101) |
+| Swirl | 15.5 (65) |
+| Contour | 14.8 (68) |
+| Dabs, size 0.6 | 14.9 (67) |
+
+- In that run, the other scenes and styles took from 5% less time (Garden, Campfire) to 4% more (Valley) than the evening before. Models took 10-15% less, probably because the laptop was cooler.
 - Not timed on the RTX 4080.
 
 ## A real game
