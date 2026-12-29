@@ -27,7 +27,7 @@ export interface PainterlyOptions {
   /** The most pixels to paint at full quality, 2.1 million unless given. A larger canvas gets a slightly softer painting. */
   maxPixels?: number;
   /** Return true for objects to leave as your scene shows them, such as a player's hands or things to pick up. All that is in them
-   *  is left too. It is asked about every object in every frame, so keep it quick. */
+   *  is left too. It is asked about every visible object in every frame, so keep it quick. */
   sharp?: (object: THREE.Object3D) => boolean;
 }
 
