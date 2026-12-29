@@ -920,6 +920,41 @@ Frame time on the M5 laptop at 1718 x 1222, one run each. "Before" is the run in
 - Dabs and Lamplit are identical, pixel for pixel (Ballroom). The other styles have it off too.
 - Frame time has not been measured on a real GPU. On a CPU renderer, which only counts the arithmetic, a Contour frame in Ballroom takes about 5% longer. A first version took a third longer, because the strokes that stop did not hide what is under them.
 
+## Three new looks, prototypes
+
+29 December 2026. Built to be compared, not finished. With all three off, the painting is identical to the version before, pixel for pixel (Dabs in Ballroom, Contour in Glass).
+
+**Paint it like this painting.** `study` in `src/reference.ts` measures a picture of a painting once, in about a second, and sets the ordinary style controls plus a palette. It copies no strokes.
+
+- **Colors.** The scene's colors get the painting's average and spread, then each stroke moves towards one of its 12 main colors. The second step makes it look like that painting; the first alone is a tint. Averaging between two main colors gives brown, so strokes have to choose. Where neighboring marks in the painting differ in color, as in Seurat's dots, neighboring strokes choose differently.
+- **Marks.** Width and length come from how far the picture resembles itself across and along the marks, leaving out strong edges, which belong to things and not to the brush. "Length" says little on smooth paintings such as Vermeer's.
+- **Prints.** Flat color with busy lines around it, as in Hokusai, switches on outlines and flat values. The test is the usual contrast between marks against that of the quietest quarter: 6 for Hokusai, 1.2-2.8 for ten paintings.
+- Strokes are drawn larger than in the paintings. Real ones are 2-8 px wide at a height of 800, too fine to be worth painting.
+- Dark paintings make dark scenes. Rembrandt suits the scanned face and hides most of Valley.
+- The numbers that turn marks into settings were set by eye on eleven paintings from one museum. Photographs with a frame or glare have not been tried.
+
+**Wet paint** (`wet`, style Wet). Each bristle starts in the color it was set down in and leaves it behind along the way, mixed as pigments mix. About a quarter of the fine strokes go across edges, on top of the rest.
+
+- **Bristles alone hardly showed**, because strokes follow edges and so rarely cross one. The crossing strokes make the look.
+- Crossing strokes that end up under others leave loose flecks, so they go last. The broadest brush brings colors from too far away and has to stay out.
+- Mixing takes from the scene's picture, never from the last painting, so it does not turn to mud over time.
+- Three bands of light are enough for blue and yellow to give green. spectral.js was not needed.
+- The checked floor in Ballroom gets messy.
+
+**A painting that paints itself** (`painter.progress`, 0 to 1). A charcoal sketch on toned canvas, broad blocks patch by patch, then finer brushes, and accents last. The order depends on the place in the world, so it holds while the camera and figures move. It also runs backwards.
+
+`tools/capture.mjs`, Ballroom, 480 x 270, scene and camera moving:
+
+| | Bare canvas | Strokes | Layers | Follows | Slide | Usual slip |
+|---|---|---|---|---|---|---|
+| Dabs, for comparison | 0.3% | 101,000 | 18.1 | 0.50 | 0.08 | 1.6° |
+| Like Van Gogh's Wheat Field | 0.1% | 121,000 | 32.0 | 0.48 | 0.09 | 1.6° |
+| Like Hokusai's Great Wave | 0.5% | 121,000 | 16.6 | 0.36 | 0.00 | 1.6° |
+| Wet | 0.1% | 69,000 | 34.2 | 0.41 | 0.10 | 1.6° |
+
+- `follows` is measured on paint relief, which the Hokusai look does not have, so its score says little.
+- **Not timed on a real GPU.** On a CPU renderer, which only counts the arithmetic, a frame of Ballroom at 480 x 270 took, in two rounds: Dabs 805 and 937 ms, Swirl 1452 and 1457, like Van Gogh 1390 and 1422, Wet 1664 and 1818, and Wet with `wet` at 0 1394 and 1522. So the colors of a painting cost next to nothing, and Wet costs about a fifth more than Swirl, which has little to spare on the M5 laptop. The speed test on the lab page now times both.
+
 ## Ideas, not yet tried
 
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.

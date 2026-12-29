@@ -11,6 +11,7 @@ import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
 import { Effects } from './effects';
 import { showReport } from './speed-report';
 import { speedTest, type SpeedCase } from './speed-test';
+import { study, type Study } from './reference';
 import './style.css';
 
 type SceneName = 'tabletop' | 'valley' | 'dancers' | 'garden' | 'glass' | 'campfire' | 'studio';
@@ -41,6 +42,14 @@ const NAMES: Record<SceneName, string> = {
   campfire: 'Campfire',
   studio: 'Studio',
 };
+/** Paintings to paint like, in public/paintings. */
+const PAINTINGS = {
+  wheat: 'Van Gogh, Wheat Field',
+  wave: 'Hokusai, Great Wave',
+  rembrandt: 'Rembrandt, Self-Portrait',
+  circus: 'Seurat, Circus Sideshow',
+};
+type PaintingName = keyof typeof PAINTINGS;
 /** Small pictures for the menu, in public/thumbs. */
 const thumb = (k: string) => `/thumbs/${k}.jpg`;
 const SLIDERS: [SliderKey, string, number, number][] = [
@@ -67,6 +76,8 @@ const st: {
   view: View;
   scene: SceneName | ModelName | '';
   style: StyleName;
+  /** The painting being followed, or '' for an ordinary style. */
+  like: string;
   quality: QualityName;
   split: number;
   drift: boolean;
@@ -75,6 +86,7 @@ const st: {
   view: 'strokes',
   scene: 'tabletop',
   style: 'Dabs',
+  like: '',
   quality: 'auto',
   split: 0.5,
   drift: !matchMedia('(prefers-reduced-motion:reduce)').matches,
@@ -291,13 +303,73 @@ function start(): void {
   $('share').hidden = $('shareNote').hidden = !navigator.mediaDevices?.getDisplayMedia;
   const applyStyle = (k: StyleName) => {
     st.style = k;
-    Object.assign(painter.p, STYLES[k], { repaint: 0 });
+    st.like = '';
+    painter.palette = null;
+    Object.assign(painter.p, STYLES[k], { repaint: 0, warm: 0.5 });
+  };
+  /** Study a painting: a picture of at most 700 pixels high tells enough. */
+  async function look(from: Blob): Promise<Study> {
+    const picture = await createImageBitmap(from),
+      k = Math.min(1, 700 / picture.height, 1400 / picture.width),
+      [w, h] = [picture.width, picture.height].map((n) => Math.max(200, Math.round(n * k))),
+      g = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(picture, 0, 0, w, h);
+    picture.close();
+    return study(g.getImageData(0, 0, w, h));
+  }
+  const known = new Map<PaintingName, Promise<Study>>();
+  function painting(k: PaintingName): Promise<Study> {
+    let found = known.get(k);
+    if (!found) {
+      found = fetch(`/paintings/${k}.jpg`).then(async (r) => {
+        if (!r.ok) throw new Error('Could not load the painting.');
+        return look(await r.blob());
+      });
+      found.catch(() => known.delete(k));
+      known.set(k, found);
+    }
+    return found;
+  }
+  function paintLike({ style, palette }: Study, like: string) {
+    st.like = like;
+    Object.assign(painter.p, style, { repaint: 0, warm: 0 });
+    painter.palette = palette;
+    painter.repaint();
+    auto.reset();
+    sync();
+  }
+  let wanted = 0; // counts requests, as `asked` does
+  async function pickPainting(from: PaintingName | File) {
+    const mine = ++wanted;
+    $('likeNote').textContent = 'Studying the painting…';
+    try {
+      const it = await (typeof from === 'string' ? painting(from) : look(from));
+      if (mine !== wanted) return;
+      paintLike(it, typeof from === 'string' ? from : from.name);
+      $('likeNote').textContent = typeof from === 'string' ? '' : 'Painting like ' + from.name + '.';
+    } catch (e) {
+      if (mine === wanted) $('likeNote').textContent = 'Could not read that picture. (' + (e as Error).message + ')';
+    }
+  }
+  buttons(
+    'like',
+    PAINTINGS,
+    () => st.like,
+    (k) => void pickPainting(k),
+  );
+  const likeFile = $<HTMLInputElement>('likeFile');
+  likeFile.onchange = () => {
+    if (likeFile.files?.[0]) void pickPainting(likeFile.files[0]);
+    likeFile.value = '';
   };
   buttons(
     'style',
     STYLE_NAMES,
-    () => st.style,
+    () => (st.like ? '' : st.style),
     (k) => {
+      wanted++;
+      $('likeNote').textContent = '';
       applyStyle(k);
       painter.repaint();
       auto.reset();
@@ -345,6 +417,23 @@ function start(): void {
     sync();
   };
   $('again').onclick = () => painter.repaint();
+  // A painting that paints itself: bare canvas, a sketch, broad blocks, then detail.
+  const progress = $<HTMLInputElement>('progress');
+  let going = 0; // how far the painting comes each second, while it paints itself
+  const setProgress = (x: number) => {
+    painter.progress = Math.min(1, Math.max(0, x));
+    progress.value = String(painter.progress);
+  };
+  progress.oninput = () => {
+    going = 0;
+    setProgress(+progress.value);
+  };
+  $('itself').onclick = () => {
+    setProgress(0);
+    painter.repaint();
+    going = 1 / 14;
+  };
+  $('undo').onclick = () => (going = -1 / 5);
   const bar = $('bar'),
     setSplit = (x: number) => {
       st.split = Math.min(0.97, Math.max(0.03, x));
@@ -427,6 +516,10 @@ function start(): void {
   let effects: { page: Effects; paint: boolean } | null = null;
   let search = true; // off only in the speed test
   function tick(dt: number) {
+    if (going) {
+      setProgress(painter.progress + going * dt);
+      if (painter.progress === (going > 0 ? 1 : 0)) going = 0;
+    }
     if (shared) {
       if (!manual && shared.reshaped()) size();
       outside.paint(shared, dt, st.view, st.split, manual ? search : undefined);
@@ -510,7 +603,7 @@ function start(): void {
     const kept = { ...st },
       keptScene = cur,
       settings = { ...painter.p },
-      { samples, skipHidden } = painter,
+      { samples, skipHidden, palette } = painter,
       { width, height } = canvas,
       button = $<HTMLButtonElement>('measure'),
       out = $('timings'),
@@ -559,6 +652,9 @@ function start(): void {
       const ready = await Promise.all(
         (Object.keys(MODEL_NAMES) as ModelName[]).map(async (k) => ({ k, scene: await models.load(k) })),
       );
+      const wheat = await painting('wheat');
+      going = 0;
+      setProgress(1);
       const result = await speedTest(
         [
           one('tabletop', 'Dabs'),
@@ -569,6 +665,7 @@ function start(): void {
           one('dancers', 'Blocks'),
           one('dancers', 'Contour'),
           one('dancers', 'Lamplit'),
+          one('dancers', 'Wet'),
           one('garden', 'Dabs'),
           one('glass', 'Dabs'),
           one('campfire', 'Dabs'),
@@ -593,6 +690,7 @@ function start(): void {
             painter.samples = 0;
             painter.setSize(width, height);
           }),
+          one('dancers', 'Dabs', 'in the colors of a painting', () => (painter.palette = wheat.palette)),
           one('dancers', 'Dabs', 'no stroke variety', () => (painter.p.variety = 0)),
           one('dancers', 'Dabs', 'no calm, streaks, heavy lights or accents', without),
           one('dancers', 'Swirl', 'no calm, streaks, heavy lights or accents', without),
@@ -634,6 +732,7 @@ function start(): void {
     show(keptScene);
     Object.assign(st, kept);
     Object.assign(painter.p, settings);
+    painter.palette = palette;
     button.disabled = $<HTMLButtonElement>('share').disabled = manual = false;
     size(); // in case the window changed meanwhile
     sync();
@@ -686,6 +785,7 @@ function start(): void {
         setLevel,
         pickScene,
         pickModel,
+        pickPainting,
         sync,
         models,
         show,

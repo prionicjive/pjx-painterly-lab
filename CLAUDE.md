@@ -24,6 +24,7 @@ Read these when the work touches them:
 
 - The renderer stays scene-agnostic: no per-scene tuning, tags or special materials. `src/painter.ts` must not import from `src/scenes.ts`, `src/models.ts` or `src/main.ts`.
 - Only add models whose licence allows it to a public site, and list them in `public/models/CREDITS.md` and `CREDITS` in `src/models.ts`.
+- The same goes for pictures of paintings: list them in `public/paintings/CREDITS.md`.
 - TypeScript strict, three.js `WebGLRenderer`, GLSL ES 3.00 in template strings.
 - Judge visual changes in motion as well as in stills, and show before-and-after images.
 - Report frame time when a change could affect speed.
