@@ -953,7 +953,9 @@ Frame time on the M5 laptop at 1718 x 1222, one run each. "Before" is the run in
 | Wet | 0.1% | 69,000 | 34.2 | 0.41 | 0.10 | 1.6° |
 
 - `follows` is measured on paint relief, which the Hokusai look does not have, so its score says little.
-- **Not timed on a real GPU.** On a CPU renderer, which only counts the arithmetic, a frame of Ballroom at 480 x 270 took, in two rounds: Dabs 805 and 937 ms, Swirl 1452 and 1457, like Van Gogh 1390 and 1422, Wet 1664 and 1818, and Wet with `wet` at 0 1394 and 1522. So the colors of a painting cost next to nothing, and Wet costs about a fifth more than Swirl, which has little to spare on the M5 laptop. The speed test on the lab page now times both.
+- **Frame time**, M5 laptop at 1718 x 1222, one run, Ballroom: Wet 16.8 ms (59 fps), Swirl 15.8 (63), Contour 15.4 (65), Dabs 11.2 (90), and Dabs in the colors of a painting 11.7 (85). So Wet takes 6% longer than Swirl and just misses 60 fps. The colors cost 0.5 ms at most, which may be chance: Dabs took 12.6 ms when it ran again at the end, probably from heat, and the models, which ran just before that, took longer than in earlier runs too.
+- A whole look made from a painting, with its own stroke size and length, has not been timed on a real GPU. On a CPU renderer, which only counts the arithmetic, "like Van Gogh" takes about as long as Swirl. The same test put Wet a fifth above Swirl, so it is only a rough guide.
+- Not timed on the RTX 4080.
 
 ## Ideas, not yet tried
 
