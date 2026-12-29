@@ -934,8 +934,20 @@ What stays weak:
 - **Falling water does not carry its strokes.** The water is a still sheet with a moving picture, so paint stays put and changes color, and the strands blur together.
 - **Fast legs seen from above** leave thin arcs of bare canvas for a few frames.
 - Things that stay sharp get a hard edge where the game blurs what is near.
-- **Frame time has not been measured on a real GPU.** `/jungle.html` has a button for it. The surface pass draws all of the game's triangles once more. On a CPU renderer that is about a fifth of the time of a painted frame.
+- **Speed**, below. The surface pass draws the game's plants once more, and their own shaders twice for each corner, because the wind moves them. On a CPU renderer that pass is about a fifth of the time of a painted frame.
 - A capture that stops within 2.5 s of a repaint shows bare canvas around near leaves that the live page would have filled.
+
+Frame time from the button on `/jungle.html`, one run, at 654 x 952 with the game at its "high" quality. Probably the M5 laptop: the result does not name the machine.
+
+| Whole frame | ms (frames a second) | Added by painting |
+|---|---|---|
+| Game alone | 23.4 (43) | |
+| Painted, full quality | 35.9 (28) | 12.5 ms |
+| Painted, lowest quality | 29.4 (34) | 6.0 ms |
+
+- The game alone misses 60 fps there, so no change to the painter can reach it at that setting.
+- The lowest level paints a quarter of the pixels with fewer than half of the strokes, yet still adds 6.0 ms. So much of the cost follows neither. The second drawing of the plants is the likely cause, but the passes were not timed one by one.
+- The button pauses the game, so its own automatic quality, which steps down when frames are slow, does not act during the test.
 
 ## Ideas, not yet tried
 
