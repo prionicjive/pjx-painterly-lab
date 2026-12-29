@@ -27,6 +27,7 @@ npm run check    # what to run before pushing
 - `tools/capture.mjs`: pictures and measurements for before-and-after comparisons.
 - `tools/examples.mjs`: paints three.js's own example pages, to find scenes it cannot handle.
 - `tools/quality.mjs`: tries the automatic quality on made-up devices.
+- `public/jungle.html`: Jungle Trail, a three.js game by someone else, painted. The game's code is fetched from its author's repository. It needs `npm run build && npm run preview`, not `npm run dev`.
 - `examples/minimal`: the smallest project that uses it. `tools/package-check.mjs` installs and tries it.
 - `src/main.ts`, `src/style.css`, `index.html`: the lab page and its controls.
 - `docs/`: [how the renderer works](docs/architecture.md), [technique notes](docs/technique-notes.md) and the [roadmap](docs/roadmap.md).
