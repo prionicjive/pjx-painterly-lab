@@ -1006,6 +1006,37 @@ Frame time from the button on `/jungle.html`, with the game at its "high" qualit
 - The surface data is identical, bit for bit, on the five game frames compared: standing, jogging, two in a fast turn, and at the waterfall.
 - The button pauses the game, so its own automatic quality, which steps down when frames are slow, does not act during the test.
 
+## Only the copies in view
+
+29 December 2026. three.js draws all copies of an `InstancedMesh` if any part of it is in view. In Jungle Trail, whose plants come in tiles of 24 to 64 m, 49-72% of the plant triangles belonged to plants wholly beside or behind the camera. The painter now leaves those copies out, both in its surface pass and in the game's own drawing, which it can do because that drawing runs inside `Painterly.paint`. So painting pays back part of its cost.
+
+Jungle Trail, 480 x 270, Dabs, usual frames. "Time" is on a CPU renderer, where corners weigh more than on a GPU, so it only shows the direction.
+
+| Place on the trail | Triangles of copies in a frame, shadows included, before / after | Surface pass, time | The game's own drawing, time |
+|---|---|---|---|
+| Start | 16 / 10 million | -33 to -45% | -8 to -12% |
+| 60% | 14.7 / 10.4 million | -33% | -6 to -7% |
+| By the pool | 10-13 / 6.5-7.7 million | -43 to -46% | -8 to -16% |
+
+- **Nothing changes in the picture.** In 20 frames, walking and in fast turns, the game's picture, the surface data and the painting are the same bit for bit. `tools/package-check.mjs` now checks this for a ring of copies too.
+- In the first frame at a new place nothing is saved, and in the second only the surface pass.
+- What is left of the copies' triangles is mostly the game's shadow map, which needs plants out of view.
+- **The pool's reflection was sometimes taken for the scene.** It is drawn with a camera of its own and can hold more triangles than the picture. The painter then read the surfaces from the wrong camera for a frame, or read them late. It now goes by the size of the drawing first.
+- **Looked at and dropped:** leaving out plants hidden behind others. That would be 5-16% of what is left, and it needs depths from an earlier frame, so plants would come out late from behind a tree.
+- Sorting out the copies takes the processor about 0.3 ms a frame on the cloud machine, and all that comes with it about 5% of a frame's work there.
+
+Frame time from the button on `/jungle.html`, which now times both ways in one run. Game quality "high", one run, pasted as 654 x 952, probably with its leading 1 lost. Probably the M5 laptop: the result does not name the machine.
+
+| Whole frame | ms (frames a second) | Added by painting |
+|---|---|---|
+| Game alone | 15.8 (63) | |
+| Painted, all copies drawn, as before | 26.1 (38) | 10.3 |
+| Painted, only copies in view | 25.0 (40) | 9.2 |
+| Painted, lowest quality, only copies in view | 20.4 (49) | 4.6 |
+
+- It saves 1.1 ms, or 4% of the frame. With one run, part of that may be chance.
+- **So drawing the plants again is not the main cost**, as "A real game" guessed. About 40% fewer triangles of plants in two drawings gave only this much. Where the other 9.2 ms go has not been split up on a real GPU.
+
 ## Ideas, not yet tried
 
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.

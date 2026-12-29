@@ -127,7 +127,7 @@ export class Painterly {
     if (renderer.getRenderTarget()) throw new Error('Painterly.paint works only on the canvas, not in a render target.');
     const ms = this.begin(null);
     if (!ms) return draw();
-    const steps = (this.steps ??= new Steps(renderer)),
+    const steps = (this.steps ??= new Steps(renderer, painter.spare)),
       was = size.clone();
     let known: Omit<Frame, 'picture'> | null = null;
     const { drawn, found } = steps.watch(draw, (scene, camera, first) => {

@@ -1608,6 +1608,17 @@ export class Painter {
         };
   }
 
+  /**
+   * Runs `draw`, which draws the scene, without the copies in crowds that lie out of view. The picture stays the same. Returns how
+   * many triangles were left out.
+   */
+  readonly spare = (scene: THREE.Scene, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, draw: () => void, wide = false): number => {
+    const { crowds } = this.surfaces;
+    crowds.spared = 0;
+    crowds.during(scene, camera, () => (wide ? () => {} : this.widen(camera)), draw);
+    return crowds.spared;
+  };
+
   /** The surfaces of a scene that something else draws. Together with its finished picture, `paintOver` can paint it. */
   look(scene: THREE.Scene, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, first: boolean): Omit<Frame, 'picture'> {
     const r = this.r,
@@ -1664,7 +1675,7 @@ export class Painter {
     this.see = !scene.background && r.getClearAlpha() < 1;
     r.setRenderTarget(this.sceneRT);
     r.clear();
-    r.render(scene, camera);
+    this.spare(scene, camera, () => r.render(scene, camera), true);
     r.toneMapping = THREE.NoToneMapping;
     this.run(this.m.mResolve, this.ldr, {
       src: this.sceneRT.texture,

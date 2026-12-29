@@ -97,6 +97,7 @@ Things to know:
 - To stop painting for a while, just call `renderer.render` again.
 - With `paint`, everything drawn inside becomes paint. Draw labels and buttons after it to keep them sharp, and use `sharp` for things inside the scene.
 - `paint` works on the canvas only, not in a render target, and not for pages that count on what the canvas held before.
+- Copies in an `InstancedMesh` that are out of view are left out, also of your own drawing, to save time. If your shader moves copies far from where their matrices put them, set the mesh's `frustumCulled` to false, or they may go missing.
 - Each painter remembers one view. For two views at once, make two.
 - Into a render target it writes finished display colors, so any later effects should not tone map or convert them again.
 - With a see-through canvas and no `scene.background`, the page behind it shows around what is painted.

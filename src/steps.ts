@@ -13,6 +13,8 @@ interface Step {
   turn: number;
   /** How much was drawn: triangles, lines and points. */
   size: number;
+  /** Pixels it was drawn at. */
+  area: number;
   /** All of it was drawn in one stand-in material, as for a picture of the depths. */
   masked: boolean;
   /** Drawn straight on the canvas. */
@@ -25,7 +27,11 @@ export class Steps {
   /** The steps that show the scene, in the order they are drawn. All share one camera. */
   private plan: Step[] = [];
 
-  constructor(private readonly r: THREE.WebGLRenderer) {}
+  /** `spare` runs one drawing of the scene, through any camera, and may leave out what cannot be seen. It returns how many triangles it left out. */
+  constructor(
+    private readonly r: THREE.WebGLRenderer,
+    private readonly spare: (scene: THREE.Scene, camera: Camera, draw: () => void) => number = (_s, _c, draw) => (draw(), 0),
+  ) {}
 
   /**
    * Runs `draw`, and calls `look` for each scene that makes up the picture; `first` is true for the first of them. As a rule
@@ -48,16 +54,21 @@ export class Steps {
       const { info } = r,
         count = () => info.render.triangles + info.render.lines + info.render.points,
         before = info.autoReset ? 0 : count();
+      // Also as a mirror sees it.
+      const known = !inside && plan.some((s) => s.scene === scene),
+        go = () => render.call(r, scene, camera);
+      let spared = 0;
       inside++;
       try {
-        render.call(r, scene, camera);
+        if (known) spared = this.spare(scene as THREE.Scene, camera as Camera, go);
+        else go();
       } finally {
         inside--;
       }
       if (inside) return;
       const target = r.getRenderTarget(),
         spans = this.spans(target),
-        step = spans && this.uncut(target) ? this.judge(scene, camera, count() - before) : null;
+        step = spans && this.uncut(target) ? this.judge(scene, camera, count() - before + spared) : null;
       drawn ||= !target;
       if (!target && spans) filled = steps.length + (step ? 1 : 0);
       if (!step) return;
@@ -115,7 +126,9 @@ export class Steps {
     const canvas = this.r.getDrawingBufferSize(new THREE.Vector2()),
       P = camera.projectionMatrix.elements;
     if (Math.abs((Math.abs(P[5] / P[0]) * canvas.y) / canvas.x - 1) > 0.03) return null;
-    return { scene, camera, turn: 0, size, masked: !!scene.overrideMaterial, direct: !this.r.getRenderTarget() };
+    const target = this.r.getRenderTarget(),
+      area = target ? target.width * target.height : canvas.x * canvas.y;
+    return { scene, camera, turn: 0, size, area, masked: !!scene.overrideMaterial, direct: !target };
   }
 
   private choose(steps: Step[]): Step[] {
@@ -127,13 +140,23 @@ export class Steps {
       const b = scenes.get(s.scene);
       if (!b || (b.masked && !s.masked) || (b.masked === s.masked && s.size >= b.size)) scenes.set(s.scene, s);
     }
-    // Then the camera that sees the most. One without perspective often only draws labels or a backdrop.
-    let most = -1,
+    // Then the camera of the sharpest drawing: a mirror in the water has a texture of its own, as a rule a smaller one, and may
+    // show more of the scene than the picture does. Of several alike, the one that sees the most. One without perspective often
+    // only draws labels or a backdrop.
+    let most: { deep: boolean; area: number; sum: number } | null = null,
       plan: Step[] = [];
     for (const [camera, scenes] of best) {
       const list = steps.filter((s) => scenes.get(s.scene) === s),
-        sum = list.reduce((a, s) => a + s.size, 0) + (camera instanceof THREE.PerspectiveCamera ? 1e12 : 0);
-      if (sum > most) [most, plan] = [sum, list];
+        it = {
+          deep: camera instanceof THREE.PerspectiveCamera,
+          area: Math.max(...list.map((s) => s.area)),
+          sum: list.reduce((a, s) => a + s.size, 0),
+        };
+      if (most) {
+        const sharper = it.area / most.area;
+        if (it.deep !== most.deep ? most.deep : sharper < 0.9 || (sharper < 1.1 && it.sum <= most.sum)) continue;
+      }
+      [most, plan] = [it, list];
     }
     return plan;
   }
