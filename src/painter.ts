@@ -11,7 +11,7 @@
 // Both end in the same finishing pass (paint relief, canvas, colour grade).
 import * as THREE from 'three';
 import type { PassTimer } from './gpu-timer.js';
-import { Surfaces } from './surfaces.js';
+import { SHARP, Surfaces } from './surfaces.js';
 
 const N = 256, // strokes in one row of the pool
   SIZES = [1.25, 0.5, 0.25, 0.125], // the four brushes, broad to finest, as shares of the brush width
@@ -459,7 +459,7 @@ ${THIN}void main(){vec4 a=textureLod(ten,uv,0.),b=textureLod(ten,uv,2.5),c=textu
  level=max(level,3.*thin(uv,four,4));
  if(calm>0.){float behind=s.id<.5?9.:log(away(s.P))-texelFetch(focus,ivec2(0),0).r,plain=1.-smoothstep(.03,.14,c.w);
   A=calm*max(smoothstep(.1,.7,behind),.75*plain)*(1.-smoothstep(.06,.25,max(edge,b.w)));level*=1.-.7*A;}   // from here on, z is how quiet it is here
- o0=vec4(normalize(d+1e-9),A,textureLod(ldr,uv,2.).a<.02?-1.:level*detail);   // below 0: nothing here to paint, only the page behind the canvas
+ o0=vec4(normalize(d+1e-9),A,textureLod(ldr,uv,2.).a<.02||s.id>${SHARP}.5?-1.:level*detail);   // below 0: nothing here to paint, only the page behind the canvas, or a thing to leave as it is
 }`,
     { ...surf(), ten: t, ldr: t, thinPx: 5, swirl: 0, worldScale: 1, smallPx: 16, detail: 1, calm: 0, focus: t },
   );
@@ -700,7 +700,7 @@ void main(){vec3 c=vec3(0.);float h=0.,W=0.;
   );
 
   const mFinish = pass(
-    `uniform sampler2D col,hgt,ldr;uniform vec2 res;uniform float relief,sat,warm,canvas,unit,impasto;uniform bool see;
+    `uniform sampler2D col,hgt,ldr,gPos,page;uniform vec2 res;uniform float relief,sat,warm,canvas,unit,impasto;uniform bool see,keeps,paged;
 float H(vec2 p){float h=texture(hgt,p).r;vec2 q=p*res/unit*1.15;float w=.5+.25*(sin(q.x*2.1)*sin(q.y*1.05+3.14159*step(0.,sin(q.x*1.05)))+sin(q.y*2.1)*.6);return h*relief+w*canvas*.11*(1.-.6*smoothstep(.2,.8,h));}
 void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H(v+vec2(e.x,0.))-H(v-vec2(e.x,0.)),H(v+vec2(0.,e.y))-H(v-vec2(0.,e.y)));
  vec3 n=normalize(vec3(-g*1.7*unit,1.)),l=normalize(vec3(-.55,.65,.75)),c=texture(col,v).rgb;
@@ -710,8 +710,12 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
  if(impasto>0.){float top=texture(hgt,v).r,dark=0.;   // paint between here and the lamp, higher than its light
   for(int i=1;i<=5;i++){float k=float(i)*1.1*unit;dark=max(dark,texture(hgt,v+vec2(-.65,.76)*k*e).r-top-.045*float(i));}
   c*=1.-impasto*min(.38,dark*1.2*relief)*(1.-.6*smoothstep(.7,1.,y));c+=impasto*relief*.16*smoothstep(.5,1.1,top)*max(0.,d-1.)*(.3+c);}
-float a=see?textureLod(ldr,v,0.).a:1.;o0=vec4(clamp(c,0.,1.)*a,a);}`,
-    { col: t, hgt: t, ldr: t, see: false, res: new V2(), relief: 1, sat: 1, warm: 0, canvas: 0.5, unit: 1, impasto: 0 },
+float a=see?textureLod(ldr,v,0.).a:1.;c=clamp(c,0.,1.);
+ if(keeps){vec2 p=v*vec2(textureSize(gPos,0))-.5;ivec2 i=ivec2(floor(p));p-=vec2(i);vec4 k;   // things to leave as they are, with a soft edge
+  for(int j=0;j<4;j++)k[j]=step(${SHARP}.5,texelFetch(gPos,clamp(i+ivec2(j&1,j>>1),ivec2(0),textureSize(gPos,0)-1),0).w);
+  c=mix(c,paged?texture(page,uv).rgb:textureLod(ldr,v,0.).rgb,mix(mix(k.x,k.y,p.x),mix(k.z,k.w,p.x),p.y));}
+ o0=vec4(c*a,a);}`,
+    { col: t, hgt: t, ldr: t, gPos: t, page: t, keeps: false, paged: false, see: false, res: new V2(), relief: 1, sat: 1, warm: 0, canvas: 0.5, unit: 1, impasto: 0 },
   );
   const mCopy = pass(`uniform sampler2D src;void main(){vec4 c=texture(src,(uv-.5)/float(${OVER})+.5);o0=vec4(c.rgb*c.a,c.a);}`, {
     src: t,
@@ -784,12 +788,14 @@ void main(){o0=o1=uvec4(0u);ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
  // The finest brush draws lines and dots, so its strokes keep off places of another color.
  if(L==3&&!inked){own.rgb=textureLod(ldr,q.xy,0.).rgb;if(thin)own.rgb=seen;own.w=max(.12,.5*distance(own.rgb,textureLod(ldr,q.xy,3.).rgb));}
  neat*=1.-.6*quiet;
- vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
+ vec3 col=b.rgb;float y=luma(col),most=max(col.r,max(col.g,col.b)),least=min(col.r,min(col.g,col.b));r=h42(vec2(c.w*511.,b.w*377.))-.5;
+ // Muted colors take smaller shifts of hue. On gray stone or water, full ones look like orange and blue confetti.
+ float hue=mix(.3,1.,smoothstep(.15,.5,(most-least)/max(most,.04)));
  // The second color on the brush: what lies at the end of its way, and a warmer or cooler, lighter or darker mix of its own.
  vec3 two=col;if(streak>0.&&!inked){vec3 there=mixed(textureLod(ldr,q.xy+t*Ln*1.3/res,max(0.,log2(widthPx*k)-1.5)).rgb,(h42(vec2(b.w*631.,c.w*241.))-.5)*(1.-.6*quiet)),off=there-col;
   off*=held?0.:1.-smoothstep(.12,.3,length(off));float warm=r.w>0.?1.:-1.;
-  two=col+streak*(off+(neat*(.12+.88*y)*(1.-.6*smoothstep(.75,1.,y))*(warm*vec3(.17,.02,-.18)+(r.x>0.?.13:-.13))));neat*=1.-.35*streak;}
- col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);
+  two=col+streak*(off+(neat*(.12+.88*y)*(1.-.6*smoothstep(.75,1.,y))*(hue*warm*vec3(.17,.02,-.18)+(r.x>0.?.13:-.13))));neat*=1.-.35*streak;}
+ col+=vary*neat*(r.x*.16*(.35+y)+hue*(vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05));
  // Its direction before it bends, size, how far it may spill past an edge and reach off its surface, thickness and place.
  o0=uvec4(packSnorm2x16(t),packHalf2x16(vec2(W,Ln)),packHalf2x16(vec2(spill,min(Ln,reach))),packHalf2x16(vec2(thick,place)));
  o1=uvec4(packed(col),bytes(own),packed(two),base);}`,
@@ -1131,6 +1137,13 @@ export class Painter {
   maxStrokes = 262144;
   /** Edge smoothing (MSAA) for the picture under the paint. Takes effect at the next `setSize`. `Quality` can lower it. */
   samples = 4;
+  /** Which objects to leave as the scene shows them, with all that is in them. Null paints everything. */
+  set sharp(test: ((o: THREE.Object3D) => boolean) | null) {
+    this.surfaces.sharp = test;
+  }
+  get sharp(): ((o: THREE.Object3D) => boolean) | null {
+    return this.surfaces.sharp;
+  }
   /** Set this to time each part of a frame on the GPU. */
   timer: PassTimer | null = null;
   /** Changes what the painter knows about a scene before it paints it. For testing how little it can work from. */
@@ -1159,6 +1172,8 @@ export class Painter {
   private before = new THREE.Matrix4();
   /** The page behind the canvas shows where the scene is empty. */
   private see = false;
+  /** The page's own picture, at full size, while `paintOver` runs. */
+  private page: THREE.Texture | null = null;
   private readonly r: THREE.WebGLRenderer;
   private readonly cam1 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly quad: THREE.Mesh;
@@ -1547,7 +1562,9 @@ export class Painter {
     this.see = true; // whatever the page's own steps left clear
     this.run(this.m.mResolve, this.ldr, { src: picture, see: true, shown: true, margin: true });
     const frame = { ...known, picture: this.ldr.texture };
+    this.page = picture;
     this.paintFrame(this.filter ? this.filter(frame) : frame, dt);
+    this.page = null;
   }
 
   /** Draw one frame. Call this instead of `renderer.render()`. `split` (0 to 1) places the divider in 'compare'. */
@@ -1679,6 +1696,10 @@ export class Painter {
         hgt: rt.textures[1],
         ldr,
         see: this.see,
+        keeps: !!this.surfaces.sharp,
+        gPos: frame.position,
+        page: this.page,
+        paged: !!this.page,
         res: new V2(this.full[0], this.full[1]), // the canvas texture and relief stay sharp at any quality
         relief: p.relief,
         impasto: p.impasto,
