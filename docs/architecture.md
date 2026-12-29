@@ -10,10 +10,12 @@ Most of it is in `src/painter.ts`, and pass 3 in `src/surfaces.ts`. `Painter.ren
 | 2 | `mResolve` | full, 8-bit, mipmapped | Tone-mapped colour (`ldr`). `view: 'scene'` stops here |
 | 3 | `Surfaces` | full, RGBA, 32-bit float position and 16-bit normal and motion | World position + object id, normal + form of see-through things, world motion + spin. Draws the scene's geometry a second time. See "See-through things" |
 | 4 | `mTensor`, `mBlur` x 2 | half | Edges found in colour, normals and depth, smoothed |
-| 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`), which brush belongs here (`w`, 0 to 3) |
+| 5 | `mFlow` | half | Stroke direction (`xy`, doubled angle), how directional (`z`, or how quiet if `calm` is on), which brush belongs here (`w`, 0 to 3) |
+| 5b | `mFocus` | 1 x 1 | How far away the subject is, for `calm`. Runs just before `mFlow` |
 | 6 | `mNear` | full, 2 x 32-bit float | Distance and object id: all a stroke needs to know per pixel, in a quarter of the space |
 | 7 | `mCount` | 2048 x 512 | How many live strokes sit in each screen cell, for each layer |
 | 8 | `mUpdate` | the pool, 3 targets | Moves, ages, removes and creates strokes |
+| 8b | `mLook` | the pool, 2 targets of whole numbers | Each stroke's size, direction, thickness and colors for this frame, so that its corners need not work them out |
 | 9 | `mUnder` | full, 2 targets | Toned canvas under the paint, with alpha 0 |
 | 10 | `mCore` | the same, depth only | How high the solid paint reaches in each pixel. See below |
 | 11 | `mStroke` | the same | Every stroke as a bent ribbon, blended into colour and paint height. Alpha ends up as how much of the pixel is painted |
@@ -29,7 +31,7 @@ Most of it is in `src/painter.ts`, and pass 3 in `src/surfaces.ts`. `Painter.ren
 
 About 17 strokes lie on each pixel in Dabs and 40 in Swirl, but only the last few show. A stroke's place in the pool sets its depth, later ones nearer. `mCore` draws the two broader brushes topmost first and writes depth only where the paint is fully solid. `mStroke` then paints in the usual order, and the depth test throws away everything below that before its shader runs. The picture is the same as without it, to within rounding.
 
-`mCore` and `mStroke` share their shader text and uniforms, and `CORE` marks what differs. Both must place a stroke's edges and decide its alpha in the same way. What a stroke hands to its pixels is packed into 12 numbers (10 for `mCore`), because laptop and phone GPUs store it in memory for every corner. Add to it sparingly. `painter.skipHidden` sets how many brushes take part (2), and 0 turns it off.
+`mCore` and `mStroke` share their shader text and uniforms, and `CORE` marks what differs. Both must place a stroke's edges and decide its alpha in the same way. Everything that is the same for a whole stroke belongs in `mLook`, which runs once per stroke; the ribbons run for every corner. What a stroke hands to its pixels is packed into 13 numbers (10 for `mCore`), because laptop and phone GPUs store it in memory for every corner. Add to it sparingly. `painter.skipHidden` sets how many brushes take part (2), and 0 turns it off.
 
 ### Finding surfaces in any scene
 
@@ -106,12 +108,12 @@ A new stroke also gets a shape (round, flat, dragged or smeared: the four rows o
 
 A `BrushStyle` sets the brush, and also what a painter would choose rather than copy. Everything works from the picture and distances alone.
 
-- **Colour** (`mass`, `lift`, `tint`, `broken`, `mute`) is worked out per stroke, by `mixed` in the stroke's vertex shader. The pool keeps the colour as seen, so these settings are live.
+- **Colour** (`mass`, `lift`, `tint`, `broken`, `mute`) is worked out per stroke, by `mixed` in `mLook`. The pool keeps the colour as seen, so these settings are live.
 - **Outlines** (`line`, `ink`): `outline` in `mUpdate` finds places just inside a drop in distance, and fine strokes there take the ink colour. On a flat surface 1/distance changes evenly, so floors get no lines. An edge that the picture does not show, as in smoke or haze, gets none either. It also looks further out and in, to leave out cracks and very thin shapes such as blades of grass (`broad`). These strokes are painted last, by two more ribbons (`lines`) that skip all other strokes, as the ordinary ones skip these. Empty fine slots look for outline that has no ink yet. A bare picture has no distances, so there the darker side of a strong colour edge is used.
 - **Lost edges** (`lost`): a stroke may run past an edge when its colour is close to the blurred picture around it.
 - **Paint and canvas**: `body` makes lights thick and darks thin, `bare` sets how much of the toned canvas's own colour shows, and `detail` below 1 leaves out fine strokes.
 
-Styles that use none of the first three, or `body`, compile without that code (`LOOK`), so they paint and cost the same as before.
+- **Weight on the subject** (`calm`, `streak`, `impasto`, `accent`): `mFlow` works out how quiet each place is, from its distance behind `mFocus` and how plain it is, and writes that to `z`. `want` asks for fewer strokes there, and `mLook` makes them broader and flatter. The post filter needs the old `z`, so `mFlow` runs again for it. A streak is a second colour (`vB.z`), mixed in by the blue channel of the brush texture. Accents are fine strokes that go into the first of the two outline ribbons, so they are drawn last. Which strokes are accents is worked out live, and at the threshold an accent looks like an ordinary stroke, so it does not pop. `impasto` is partly in the stroke (`thick`) and partly in `mFinish` (cast shadows).
 
 ## Constants that depend on each other
 
