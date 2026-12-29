@@ -261,6 +261,9 @@ function measure(light: Float32Array, w: number, h: number): Marks {
   };
 }
 
+/** A painting darker than this on average would hide most of a scene, so the scene is painted no darker. Its darks stay as deep. */
+const DARKEST = 0.36;
+
 /** Turn what was measured into the painter's own settings. The numbers were set by eye on eleven paintings. */
 function brush(k: Marks, p: Palette): BrushStyle {
   const drawn = ramp(3.5, 5.5, k.busy / Math.max(k.quiet, 1e-4)), // busy lines around flat color, as in a print
@@ -301,19 +304,70 @@ function brush(k: Marks, p: Palette): BrushStyle {
     streak: (1 - drawn) * (0.1 + 0.35 * seen),
     impasto: (1 - drawn) * (0.35 + 0.4 * seen),
     accent: 0.5 * (1 - drawn),
-    wet: 0,
   };
 }
 
-/** Study a painting. About 700 pixels high is enough; a larger picture only takes longer. Crop the frame off first. */
-export function study({ data, width: w, height: h }: Pixels): Study {
-  const labs = new Float32Array(w * h * 3),
-    light = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    const c = lab(data[i * 4] / 255, data[i * 4 + 1] / 255, data[i * 4 + 2] / 255);
-    labs.set(c, i * 3);
-    light[i] = c[0];
-  }
+/**
+ * Where the painting itself is, as [left, top, right, bottom]: a photograph may show plain paper or a wall around it, and a frame.
+ * A frame shows as a straight edge along nearly the whole of at least three sides, clearly more than lines further in.
+ */
+export function inside(pixels: Pixels): [number, number, number, number] {
+  const { width: w, height: h } = pixels,
+    labs = allLab(pixels);
+  // In a small copy, brushwork is averaged away and a frame is not.
+  const k = Math.max(1, Math.round(Math.min(w, h) / 230)),
+    W = Math.floor(w / k),
+    H = Math.floor(h / k),
+    small = new Float32Array(W * H * 3);
+  for (let y = 0; y < H * k; y++)
+    for (let x = 0; x < W * k; x++)
+      for (let c = 0; c < 3; c++) small[(Math.floor(y / k) * W + Math.floor(x / k)) * 3 + c] += labs[(y * w + x) * 3 + c] / (k * k);
+  const cuts = [0, 1, 2, 3].map((side) => {
+    const [deep, wide] = side % 2 ? [H, W] : [W, H],
+      most = Math.floor(deep * 0.24);
+    /** The pixel `far` in from this side, and `on` along it. */
+    const at = (far: number, on: number) => (side === 0 ? on * W + far : side === 1 ? far * W + on : side === 2 ? on * W + W - 1 - far : (H - 1 - far) * W + on) * 3,
+      apart = (i: number, j: number) => Math.hypot(small[i] - small[j], small[i + 1] - small[j + 1], small[i + 2] - small[j + 2]),
+      /** The share of a line along this side, between two parts of its length, where `is` holds. */
+      share = (from: number, to: number, is: (on: number) => boolean) => {
+        let hit = 0,
+          n = 0;
+        for (let on = Math.floor(wide * from); on < wide * to; on++, n++) if (is(on)) hit++;
+        return hit / n;
+      };
+    let plain = 0;
+    const corner = at(0, wide >> 1);
+    while (plain < most && share(0.1, 0.9, (on) => apart(at(plain, on), corner) > 0.05) < 0.03) plain++;
+    // A photograph is rarely quite straight, so the edge may lie a pixel to either side.
+    const edge = (d: number) => share(0.27, 0.73, (on) => [-1, 0, 1].some((t) => apart(at(d + t - 1, on), at(d + t + 1, on)) > 0.08)),
+      usual = Array.from({ length: 25 }, (_, i) => edge(Math.floor(deep * (0.32 + i * 0.015)))).sort((a, b) => a - b)[18];
+    let frame = 0;
+    for (let d = 2; d < most; d++) if (edge(d) > Math.max(0.85, usual + 0.25)) frame = d + 2;
+    return { plain, frame };
+  });
+  // Open sky along one side is no margin.
+  const framed = cuts.filter((c) => c.frame > c.plain).length > 2,
+    margins = cuts.filter((c) => c.plain).length > 1,
+    // Where a dark frame meets a dark painting, go by the other sides.
+    usual = 0.9 * cuts.map((c) => c.frame).sort((a, b) => b - a)[1],
+    [left, top, right, bottom] = cuts.map(({ plain, frame }) =>
+      Math.round(k * Math.max(plain && margins ? plain + 1 : 0, framed ? Math.max(frame, usual) : 0)),
+    );
+  return [left, top, w - right, h - bottom];
+}
+
+/** Every pixel in OKLab, one after another. */
+function allLab({ data, width, height }: Pixels): Float32Array {
+  const labs = new Float32Array(width * height * 3);
+  for (let i = 0; i < width * height; i++) labs.set(lab(data[i * 4] / 255, data[i * 4 + 1] / 255, data[i * 4 + 2] / 255), i * 3);
+  return labs;
+}
+
+/** Study a painting, without its frame. About 700 pixels high is enough; a larger picture only takes longer. */
+export function study(pixels: Pixels): Study {
+  const { width: w, height: h } = pixels,
+    labs = allLab(pixels),
+    light = new Float32Array(w * h).map((_, i) => labs[i * 3]);
   const marks = measure(light, w, h),
     colors = palette(labs);
   const sorted = light.slice().sort();
@@ -327,5 +381,7 @@ export function study({ data, width: w, height: h }: Pixels): Study {
     }),
     off = a.map((v, i) => Math.hypot(v, b[i])).sort();
   colors.mottled = ramp(0.004, 0.022, off[off.length >> 1]);
-  return { marks, palette: colors, style: brush(marks, colors) };
+  const style = brush(marks, colors);
+  colors.mean[0] = Math.max(DARKEST, colors.mean[0]);
+  return { marks, palette: colors, style };
 }

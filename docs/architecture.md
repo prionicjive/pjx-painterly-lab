@@ -116,13 +116,11 @@ A `BrushStyle` sets the brush, and also what a painter would choose rather than 
 
 - **Weight on the subject** (`calm`, `streak`, `impasto`, `accent`): `mFlow` works out how quiet each place is, from its distance behind `mFocus` and how plain it is, and writes that to `z`. `want` asks for fewer strokes there, and `mLook` makes them broader and flatter. The post filter needs the old `z`, so `mFlow` runs again for it. A streak is a second colour (`vB.z`), mixed in by the blue channel of the brush texture. Accents are fine strokes that go into the first of the two outline ribbons, so they are drawn last. Which strokes are accents is worked out live, and at the threshold an accent looks like an ordinary stroke, so it does not pop. `impasto` is partly in the stroke (`thick`) and partly in `mFinish` (cast shadows).
 
-## Prototypes
+## Like a painting, and painting itself
 
-Three looks from 29 December 2026 that are waiting for a choice. See "Three new looks, prototypes" in the technique notes. Remove what is not chosen.
-
-- **`painter.palette`**: `mTones` (3 x 1) keeps the average and spread of the picture's colors, and `followed` in `mLook` moves each stroke's color to the painting's. `study` in `src/reference.ts` makes the palette and a `BrushStyle`. Ink is left alone, as it already comes from the painting.
-- **`wet`**: `mLook` turns some fine strokes across the flow and marks them with 256 in `place`. They go into the accents' ribbon. `WET` in `mStroke` adds the place where the stroke starts (4 more numbers for each corner), one read of the picture for each pixel and `pigment`. `mCore` does not need it, as only the color changes.
-- **`painter.progress`**: `order` in `mUpdate` says when each place gets painted by each brush. A stroke that is not due yet lifts off, and none starts. `mUnder` draws the sketch.
+- **`painter.palette`**: `mTones` (3 x 1) keeps the average and spread of the picture's colors, and `followed` in `mLook` moves each stroke's color to the painting's. Ink is left alone, as it already comes from the painting, and so is `warm`.
+- **`study`** in `src/reference.ts` makes the palette and a `BrushStyle` from pixels, and `inside` finds the painting within a photograph. They need no browser. `studyPainting` in `src/paintings.ts` is the browser's side: it loads the picture, scales it and crops it.
+- **`painter.progress`**: `order` in `mUpdate` says when each place gets painted by each brush. A stroke that is not due yet lifts off, and none starts. `mUnder` draws the sketch. With a finished picture, places are those of the picture, not of the world.
 
 ## Constants that depend on each other
 

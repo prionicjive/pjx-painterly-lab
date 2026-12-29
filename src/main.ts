@@ -11,7 +11,8 @@ import { MOST_PIXELS, Outside, OutsidePainter } from './outside';
 import { Effects } from './effects';
 import { showReport } from './speed-report';
 import { speedTest, type SpeedCase } from './speed-test';
-import { study, type Study } from './reference';
+import { studyPainting } from './paintings';
+import type { Study } from './reference';
 import './style.css';
 
 type SceneName = 'tabletop' | 'valley' | 'dancers' | 'garden' | 'glass' | 'campfire' | 'studio';
@@ -305,27 +306,13 @@ function start(): void {
     st.style = k;
     st.like = '';
     painter.palette = null;
-    Object.assign(painter.p, STYLES[k], { repaint: 0, warm: 0.5 });
+    Object.assign(painter.p, STYLES[k], { repaint: 0 });
   };
-  /** Study a painting: a picture of at most 700 pixels high tells enough. */
-  async function look(from: Blob): Promise<Study> {
-    const picture = await createImageBitmap(from),
-      k = Math.min(1, 700 / picture.height, 1400 / picture.width),
-      [w, h] = [picture.width, picture.height].map((n) => Math.max(200, Math.round(n * k))),
-      g = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(picture, 0, 0, w, h);
-    picture.close();
-    return study(g.getImageData(0, 0, w, h));
-  }
   const known = new Map<PaintingName, Promise<Study>>();
   function painting(k: PaintingName): Promise<Study> {
     let found = known.get(k);
     if (!found) {
-      found = fetch(`/paintings/${k}.jpg`).then(async (r) => {
-        if (!r.ok) throw new Error('Could not load the painting.');
-        return look(await r.blob());
-      });
+      found = studyPainting(`/paintings/${k}.jpg`);
       found.catch(() => known.delete(k));
       known.set(k, found);
     }
@@ -333,7 +320,7 @@ function start(): void {
   }
   function paintLike({ style, palette }: Study, like: string) {
     st.like = like;
-    Object.assign(painter.p, style, { repaint: 0, warm: 0 });
+    Object.assign(painter.p, style, { repaint: 0 });
     painter.palette = palette;
     painter.repaint();
     auto.reset();
@@ -344,7 +331,7 @@ function start(): void {
     const mine = ++wanted;
     $('likeNote').textContent = 'Studying the painting…';
     try {
-      const it = await (typeof from === 'string' ? painting(from) : look(from));
+      const it = await (typeof from === 'string' ? painting(from) : studyPainting(from));
       if (mine !== wanted) return;
       paintLike(it, typeof from === 'string' ? from : from.name);
       $('likeNote').textContent = typeof from === 'string' ? '' : 'Painting like ' + from.name + '.';
@@ -621,6 +608,7 @@ function start(): void {
         plain();
         st.view = 'strokes';
         painter.samples = samples;
+        setProgress(1);
         painter.skipHidden = skipHidden;
         painter.setSize(width, height);
         setLevel(0);
@@ -640,6 +628,10 @@ function start(): void {
     };
     /** As painted before these four came in. */
     const without = () => Object.assign(painter.p, { calm: 0, streak: 0, impasto: 0, accent: 0 });
+    const like = (it: Study) => () => {
+      Object.assign(painter.p, it.style);
+      painter.palette = it.palette;
+    };
     const one = (scene: SceneName, style: StyleName, name?: string, change?: () => void) =>
       timed(NAMES[scene], () => pickScene(scene), style, name, change);
     button.disabled = $<HTMLButtonElement>('share').disabled = manual = true;
@@ -652,9 +644,8 @@ function start(): void {
       const ready = await Promise.all(
         (Object.keys(MODEL_NAMES) as ModelName[]).map(async (k) => ({ k, scene: await models.load(k) })),
       );
-      const wheat = await painting('wheat');
+      const [wheat, wave] = await Promise.all([painting('wheat'), painting('wave')]);
       going = 0;
-      setProgress(1);
       const result = await speedTest(
         [
           one('tabletop', 'Dabs'),
@@ -665,7 +656,6 @@ function start(): void {
           one('dancers', 'Blocks'),
           one('dancers', 'Contour'),
           one('dancers', 'Lamplit'),
-          one('dancers', 'Wet'),
           one('garden', 'Dabs'),
           one('glass', 'Dabs'),
           one('campfire', 'Dabs'),
@@ -691,6 +681,9 @@ function start(): void {
             painter.setSize(width, height);
           }),
           one('dancers', 'Dabs', 'in the colors of a painting', () => (painter.palette = wheat.palette)),
+          one('dancers', 'Dabs', 'as a whole like Van Gogh', like(wheat)),
+          one('dancers', 'Dabs', 'as a whole like Hokusai', like(wave)),
+          one('dancers', 'Dabs', 'half painted', () => setProgress(0.5)),
           one('dancers', 'Dabs', 'no stroke variety', () => (painter.p.variety = 0)),
           one('dancers', 'Dabs', 'no calm, streaks, heavy lights or accents', without),
           one('dancers', 'Swirl', 'no calm, streaks, heavy lights or accents', without),

@@ -14,6 +14,7 @@ npm run check    # what to run before pushing
 
 - `src/surfaces.ts`: finds the surfaces of any scene and how they moved.
 - `src/painter.ts`: the renderer. It reads only colour, world position, normal and surface motion, so scenes need no setup.
+- `src/reference.ts`, `src/paintings.ts`: study a picture of a painting, so that a scene can be painted like it.
 - `src/steps.ts`: finds the scene behind a picture that a page draws in several steps.
 - `src/painterly.ts`, `src/index.ts`: what other projects import. It wraps the painter and looks after size, timing and quality.
 - `src/frame-reader.ts`: paints from a finished picture instead of a scene, by finding its motion.
@@ -57,14 +58,32 @@ If your page draws in several steps, such as effects from an `EffectComposer`, o
 painterly.paint(() => composer.render());
 ```
 
+To paint the scene like a painting, give it a picture of that painting, and to let the scene paint itself, raise `progress` from 0 to 1:
+
+```ts
+import { Painterly, studyPainting } from 'pjx-painterly';
+
+painterly.setStyle(await studyPainting('/my-painting.jpg')); // takes up to a second, so do it while loading
+
+const clock = new THREE.Clock();
+painterly.progress = 0; // a charcoal sketch on bare canvas
+painterly.repaint();
+renderer.setAnimationLoop(() => {
+  painterly.progress += clock.getDelta() / 14; // finished after 14 seconds
+  painterly.render(scene, camera);
+});
+```
+
 That is all it needs. It follows the canvas size, pixel ratio, tone mapping and exposure of your renderer, and lowers its quality on slower devices. [examples/minimal](examples/minimal) is a whole project to copy.
 
 | | |
 |---|---|
-| `new Painterly(renderer, options)` | `style`: a name or your own `BrushStyle` (`Dabs`). `quality`: `auto`, `full`, `medium` or `low` (`auto`). `maxPixels`: the most to paint at full quality (2.1 million). Throws if the device cannot do it |
+| `new Painterly(renderer, options)` | `style`: a name, your own `BrushStyle`, or a studied painting (`Dabs`). `quality`: `auto`, `full`, `medium` or `low` (`auto`). `maxPixels`: the most to paint at full quality (2.1 million). Throws if the device cannot do it |
 | `render(scene, camera, seconds?)` | Paints one frame, on the canvas or into the current render target. Give `seconds` only to step at a fixed rate |
 | `paint(draw, seconds?)` | Runs `draw`, which draws one frame on the canvas in as many steps as it likes, and paints over the result. It finds the scene behind it by itself |
-| `setStyle(style)` | Dabs, Swirl, Knife, Dry, Sunlit, Blocks, Contour, Lamplit, or your own. `STYLES` has their settings, to start from |
+| `setStyle(style)` | Dabs, Swirl, Knife, Dry, Sunlit, Blocks, Contour, Lamplit, your own, or what `studyPainting` found. `STYLES` has the settings of the ready-made ones, to start from |
+| `studyPainting(from)` | Measures the colors and brushwork of a painting, from an address, a file or a loaded picture. A frame around it is left out. The result is plain data, so you can keep it as JSON and skip the study |
+| `progress` | How far the painting has come, 0 to 1. Lower it and the painting comes undone. 1 unless set |
 | `settings` | Every brush, color and canvas setting, live: `painterly.settings.size = 0.6` |
 | `quality` | Can be changed at any time |
 | `repaint()` | Starts from a blank canvas. Use it after switching scenes |
@@ -82,6 +101,8 @@ Things to know:
 
 ## Known limits
 
+- Painting like a painting takes its colors and the size, length and direction of its brushwork, not its subject or its way of drawing. A photograph with glare, or taken from an angle, gives poorer results.
+- With a picture from another site, `studyPainting` works only if that site allows it (CORS).
 - Strokes follow what a custom vertex shader moves, if it moves with its uniforms, such as a clock, or with textures the page renders, as flocks do. If it reads a texture that is overwritten in place, or attributes other than `position`, strokes stay on the surface but do not follow it sideways.
 - Lines, wireframes and points smaller than 3 pixels have no surface of their own, so their paint belongs to what is behind them.
 - `paint` follows the surfaces of one camera. Views side by side have several, so they are painted from the finished picture alone: stills look much the same, but paint can slip on plain areas as things move.

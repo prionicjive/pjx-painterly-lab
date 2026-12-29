@@ -25,7 +25,7 @@ const V3 = THREE.Vector3,
   V2 = THREE.Vector2;
 
 export type View = 'strokes' | 'post' | 'compare' | 'scene';
-export type StyleName = 'Dabs' | 'Swirl' | 'Knife' | 'Dry' | 'Sunlit' | 'Blocks' | 'Contour' | 'Lamplit' | 'Wet';
+export type StyleName = 'Dabs' | 'Swirl' | 'Knife' | 'Dry' | 'Sunlit' | 'Blocks' | 'Contour' | 'Lamplit';
 export interface BrushStyle {
   size: number;
   length: number;
@@ -82,8 +82,6 @@ export interface BrushStyle {
   impasto: number;
   /** A few loaded strokes, laid last, where a light or a dark stands out. */
   accent: number;
-  /** Wet paint: bristles pick up the color where a stroke starts and drag it along, mixed as pigments mix. */
-  wet: number;
 }
 export interface PaintSettings extends BrushStyle {
   /** Share of strokes redone each second even when nothing moves. */
@@ -249,7 +247,6 @@ const PLAIN = {
   streak: 0.6,
   impasto: 0.7,
   accent: 0.6,
-  wet: 0,
 };
 export const STYLES: Record<StyleName, BrushStyle> = {
   Dabs: {
@@ -419,26 +416,6 @@ export const STYLES: Record<StyleName, BrushStyle> = {
     lost: 1,
     body: 1,
     bare: 0.6,
-  },
-  // Long strokes through wet paint, which drag the colors they cross.
-  Wet: {
-    ...PLAIN,
-    calm: 0.8,
-    streak: 0.4,
-    impasto: 0.8,
-    accent: 0.4,
-    size: 1.15,
-    length: 1.7,
-    curl: 1,
-    swirl: 0.5,
-    relief: 1.1,
-    vary: 0.4,
-    dry: 0.15,
-    square: 4,
-    sat: 1.2,
-    ground: 0x9a7a60,
-    loose: 9,
-    wet: 0.9,
   },
 };
 
@@ -808,7 +785,7 @@ float a=see?textureLod(ldr,v,0.).a:1.;o0=vec4(clamp(c,0.,1.)*a,a);}`,
 uniform sampler2D s0,s1,s2,ldr,flow,gNear;
 uint packed(vec3 c){uvec3 u=uvec3(clamp(c,0.,1.)*vec3(2047.,2047.,1023.)+.5);return u.r|u.g<<11|u.b<<22;}
 uint bytes(vec4 c){uvec4 u=uvec4(clamp(c,0.,1.)*255.+.5);return u.x|u.y<<8|u.z<<16|u.w<<24;}
-uniform float widthPx,lengthPx,vary,loose,variety,byColour,mass,lift,tint,broken,mute,lost,body,calm,streak,impasto,accent,hold,wet;uniform vec3 lights,shades;
+uniform float widthPx,lengthPx,vary,loose,variety,byColour,mass,lift,tint,broken,mute,lost,body,calm,streak,impasto,accent,hold;uniform vec3 lights,shades;
 // The colour a painter would mix for what is seen here. r: random, -0.5 to 0.5.
 bool ownColor=false;   // ink is already a color of the painting
 vec3 mixed(vec3 c,vec4 r){if(follow>0.&&!ownColor)c=followed(c,r);float y=luma(c),Y=max(0.,lift+(1.-lift)*y),v=Y*5.+.25+r.w*.2;
@@ -840,11 +817,7 @@ void main(){o0=o1=uvec4(0u);ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
  W*=(1.+.7*wide)*(1.+.5*abs(lay));Ln*=(1.+.7*wide)*(1.+.7*abs(lay));
  bool thin=L==3&&mk==1.;if(thin){W=max(W,1.2);Ln*=2.;}   // laid on a line or a dot of the picture
  Ln=max(Ln,W*1.1);
- float an=thin?0.:(r.z-.5)*.45*vary;
- // Some strokes go across the flow and drag paint over an edge, but only where the colors on the way differ, and not on small shapes.
- bool drags=false;if(wet>0.&&L==2&&!inked&&fract(b.w*83.+c.w*31.)<.27*wet){float side=r.w>.5?1.:-1.,w=side*(.45+.6*r.x);vec2 e=mat2(cos(w),sin(w),-sin(w),cos(w))*t;float far=Ln*1.5;
-  float grown=smoothstep(.1,.25,distance(textureLod(ldr,q.xy-e*far/res,2.).rgb,b.rgb))*(1.-smoothstep(2.1,2.4,textureLod(flow,q.xy,0.).w));   // grows from nothing, so it does not pop
-  if(grown>0.){drags=true;an=w;Ln=far*(.4+.6*grown);W*=1.35*grown;lay=0.;reach=max(reach,Ln);}}t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
+ float an=thin?0.:(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
  // Stop at a sharp change of color on the same surface, such as the edge of a shadow. A slow change, as on a wall lit from one side,
  // does not count: that takes a jump between two neighbors out of the places looked at.
  vec4 own=vec4(0.);bool held=false;if(hold>0.&&L<3&&!inked){float jump=0.;vec3 mid=textureLod(ldr,q.xy,1.).rgb;
@@ -853,10 +826,10 @@ void main(){o0=o1=uvec4(0u);ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
   float sure=hold*smoothstep(.08,.16,jump);if(sure>0.){held=true;own=vec4(mid,mix(1.,max(.05,.3*jump),sure));b.rgb=mix(b.rgb,mid,sure);}}   // the pool's color is a blur of both sides
  // How thick its paint is, then where its picture is on the brush texture: which column, which row, whether it is flipped, whether it
  // is laid on something thin, and whether it goes on last.
- float thick=mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,place=floor(r.w*4.)+4.*mk+(r.z>.5?0.:16.)+(thin?32.:0.)+(inked||lay!=0.||drags?64.:0.)+(held?128.:0.)+(drags?256.:0.);
+ float thick=mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,place=floor(r.w*4.)+4.*mk+(r.z>.5?0.:16.)+(thin?32.:0.)+(inked||lay!=0.?64.:0.)+(held?128.:0.);
  float neat=L==3?.5:1.,spill=loose*neat;   // the finest brush keeps to its shape and colour
  uint base=byColour>0.?packed(textureLod(ldr,q.xy,max(0.,log2(widthPx*k)-2.2)).rgb):0u;   // a drawn line is not the color of what it lies on
- vec3 seen=b.rgb;if(drags)spill=Ln*4.;   // all of it may lie across the edge
+ vec3 seen=b.rgb;
  float light=smoothstep(.15,.8,luma(seen));
  spill+=lost*widthPx*k*1.5*(1.-smoothstep(.05,.2,distance(textureLod(ldr,q.xy,log2(max(2.,widthPx*1.2))).rgb,seen)));
  thick*=mix(1.,.3+1.1*light,max(body,impasto))*(1.-.6*quiet)*(1.+.8*abs(lay));
@@ -903,7 +876,6 @@ void main(){o0=o1=uvec4(0u);ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       impasto: 0,
       accent: 0,
       hold: 0,
-      wet: 0,
       tones: t,
       colors: Array.from({ length: COLORS }, () => new THREE.Vector4()),
       toMean: new V3(),
@@ -1069,9 +1041,6 @@ flat out uint vOwn;   // the color it must keep to
 #ifdef BY_COLOUR
 flat out uint vBase;
 #endif
-#ifdef WET
-uniform float wet;flat out vec4 vStart;   // where the stroke starts, and the way across it, in pixels
-#endif
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
 void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID*${N}+(z8>>3);
 #ifdef CORE
@@ -1100,10 +1069,6 @@ void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_Ins
 #if defined(CORE) && defined(HOLD)
  vOwn=texelFetch(k1,ij,0).y;
 #endif
-#ifdef WET
- {vec2 b=q.xy*res,d=-t;float h=Ln*.25;for(int i=0;i<4;i++){b+=d*h;vec2 e=dirOf(textureLod(flow,b/res,0.).xy);if(dot(e,d)<0.)e=-e;d=normalize(mix(d,e,.55*(thin?0.:curl)*smoothstep(-.1,.5,dot(e,d))));}
-  vStart=L==0?vec4(q.xy*res,0.,0.):vec4(b,vec2(d.y,-d.x)*W*(thin?0.:L==1?.5:1.));}   // the broadest would bring colors from too far away
-#endif
  // Later strokes are nearer. The visible paint sits half a step in front of its own core, so it is never hidden by it.
  float order=float(n)+1.;
 #ifndef CORE
@@ -1121,23 +1086,11 @@ flat in uint vOwn;
 vec3 unpacked(uint c){return vec3(c&2047u,c>>11&2047u,c>>22)/vec3(2047.,2047.,1023.);}
 vec4 unbytes(uint c){return vec4(c&255u,c>>8&255u,c>>16&255u,c>>24)/255.;}
 uniform sampler2D brush,gNear,ldr;uniform vec2 res;uniform float vary;
-#ifdef WET
-uniform float wet;flat in vec4 vStart;
-float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
-// How pigments mix (Kubelka and Munk), in three bands of light: what each absorbs adds up, so blue and yellow give green. Squares
-// stand in for the exact curve of display colors. Light paint counts for more, or a little dark would swallow it.
-vec3 pigment(vec3 a,vec3 b,float t){a=max(a*a,.004);b=max(b*b,.004);float x=luma(a)*(1.-t),y=luma(b)*t;t=y/(x+y);
- vec3 k=mix((1.-a)*(1.-a)/a,(1.-b)*(1.-b)/b,t)*.5;return sqrt(1.+k-sqrt(k*k+2.*k));}
-#endif
 #ifdef BY_COLOUR
 uniform float byColour,colourLod;flat in uint vBase;
 #endif
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
-void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.y),paint=unpackHalf2x16(vA.z);float life=now.x,spill=now.y;int place=int(paint.y);bool thin=(place&32)>0,held=(place&128)>0;
-#ifdef WET
- bool drags=(place&256)>0;
-#endif
- place&=31;
+void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.y),paint=unpackHalf2x16(vA.z);float life=now.x,spill=now.y;int place=int(paint.y);bool thin=(place&32)>0,held=place>127;place&=31;
  float up=clamp(vT.y,.01,.99);if(place>15)up=1.-up;
  vec4 b=texture(brush,.25*vec2(float(place&3)+clamp(vT.x,.004,.996),float(place>>2&3)+up),-.25);float a=smoothstep(.15,.6,b.a);
  float grown=clamp(abs(life),0.,1.);if(life>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
@@ -1166,11 +1119,6 @@ void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.
 #else
  vec3 c=unpacked(vB.x);
  if(streak>0.)c=mix(c,unpacked(vB.z),b.b);
-#ifdef WET
- // Each bristle starts in the color that it was set down in, and leaves it behind along the way.
- {vec2 from=vStart.xy+vStart.zw*(vT.y*2.-1.+.5*(b.r-.5))*(drags?1.:2.4);float bristle=b.r*.7+.5*(1.-b.b),load=drags?smoothstep(-.1,.4,bristle)*(1.-smoothstep(.45,1.1,vT.x-.3*(bristle-.5))):smoothstep(.2,.65,bristle)*(1.-smoothstep(.5,1.1,vT.x));
-  c=pigment(c,textureLod(ldr,from/res,1.5).rgb,wet*load);}
-#endif
  c*=(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*paint.x*a,0.,0.,a);
 #endif
 }`,
@@ -1194,7 +1142,6 @@ void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.
       curl: 1,
       vary: 1,
       streak: 0,
-      wet: 0,
     },
     {
       blending: THREE.CustomBlending,
@@ -1805,7 +1752,7 @@ export class Painter {
         relief: p.relief,
         impasto: p.impasto,
         sat: p.sat,
-        warm: p.warm,
+        warm: this.palette ? 0 : p.warm, // the painting's colors are already there
         canvas: p.canvas,
         unit: this.full[1] / OVER / 800,
       });
@@ -1919,7 +1866,6 @@ export class Painter {
       impasto: p.impasto,
       accent: p.accent * Math.min(1, Math.max(0, this.progress * 8 - 7)), // the last touches
       hold: p.hold,
-      wet: p.wet,
       follow: this.palette ? 1 : 0,
       ...(this.palette && {
         tones: this.tones.texture,
@@ -1943,16 +1889,15 @@ export class Painter {
     // Only pictures without object ids need strokes to stop at a change of colour, so scenes do not pay for it.
     // The core has to know what else stops a stroke, but only in styles that hold their edges.
     const given = byColour > 0,
-      holds = p.hold > 0,
-      wet = p.wet > 0;
-    if (given !== 'BY_COLOUR' in this.mStroke.defines || holds !== 'HOLD' in this.mStroke.defines || wet !== 'WET' in this.mStroke.defines) {
+      holds = p.hold > 0;
+    if (given !== 'BY_COLOUR' in this.mStroke.defines || holds !== 'HOLD' in this.mStroke.defines) {
       const on = { ...(given && { BY_COLOUR: '' }), ...(holds && { HOLD: '' }) };
-      this.mStroke.defines = { ...on, ...(wet && { WET: '' }) };
+      this.mStroke.defines = on;
       this.mCore.defines = { ...on, CORE: '' };
       this.mStroke.needsUpdate = this.mCore.needsUpdate = true;
     }
     this.bend((lengthPx * SIZES[0]) / unit);
-    this.lines.forEach((o, i) => (o.visible = p.line > 0 || ((p.accent > 0 || p.wet > 0) && i === 0))); // accents are fine strokes
+    this.lines.forEach((o, i) => (o.visible = p.line > 0 || (p.accent > 0 && i === 0))); // accents are fine strokes
     this.cores.forEach((o, layer) => (o.visible = layer < this.skipHidden));
     this.set(this.mStroke, {
       ...look,
@@ -1962,7 +1907,6 @@ export class Painter {
       brush: this.brush.texture,
       colourLod: Math.max(0, Math.log2(3 * unit)),
       curl: p.curl,
-      wet: p.wet,
     });
     r.render(this.sStroke, this.cam1);
   }
