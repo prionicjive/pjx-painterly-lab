@@ -5,6 +5,7 @@
 // that moves its vertices or cuts its outline in its own way (custom shaders, displacement maps, sprites, points) is drawn
 // with its own shaders instead, and only its output is replaced. So paint lands where the scene really is.
 import * as THREE from 'three';
+import { Crowds } from './crowds.js';
 
 type Target = THREE.WebGLRenderTarget;
 interface Previous {
@@ -487,9 +488,17 @@ export class Surfaces {
     paint_size: { value: new THREE.Vector2() },
   };
 
-  constructor(private readonly r: THREE.WebGLRenderer) {}
+  /** Leaves out copies that are not in view. */
+  readonly crowds: Crowds;
+  /** Programs that ask which copy they draw. The numbers change when some are left out. */
+  private readonly counting = new WeakMap<Program, boolean>();
+
+  constructor(private readonly r: THREE.WebGLRenderer) {
+    this.crowds = new Crowds(r);
+  }
 
   dispose(): void {
+    this.crowds.dispose();
     for (const m of [...Object.values(this.mats), this.none, ...this.borrowed]) m.dispose();
     for (const t of this.textures) t.dispose();
     this.borrowed.clear();
@@ -596,6 +605,18 @@ export class Surfaces {
       });
     }
     return copy!;
+  }
+
+  private counts(m: THREE.Material): boolean {
+    const p = (this.r.properties.get(m) as MaterialState).currentProgram;
+    if (!p) return true;
+    let c = this.counting.get(p);
+    if (c === undefined) {
+      // three.js itself asks only for shape keys of copies, which `Crowds` leaves alone.
+      const v = (this.r.getContext().getShaderSource(p.vertexShader) ?? 'gl_InstanceID').replace(/morphTexture,\s*ivec2\([^)]*\)/g, '');
+      this.counting.set(p, (c = v.includes('gl_InstanceID')));
+    }
+    return c;
   }
 
   private giveBack(m: THREE.RawShaderMaterial | null): void {
@@ -800,6 +821,7 @@ export class Surfaces {
     };
 
     if (first) this.frame++;
+    this.crowds.begin(scene, camera);
     // What three.js will leave out needs no preparing. In a large world that is nearly everything.
     const view = new THREE.Frustum().setFromProjectionMatrix(
         new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
@@ -889,6 +911,10 @@ export class Surfaces {
         o.material = real as never;
       });
       o.material = (Array.isArray(real) ? stand : stand[0]) as never;
+      if (drawn && o instanceof THREE.InstancedMesh && !lastPlaces && !list.some((m) => this.counts(over ?? m))) {
+        const part = this.crowds.pick(scene, o, stand.some((m) => m instanceof THREE.RawShaderMaterial), real);
+        if (part) undo.push(this.crowds.put(o, part, true));
+      }
       if (anyClear) clears.push([o as THREE.Mesh, Array.isArray(real) ? clearing : clearing[0]]);
       o.onAfterRender = () => {};
       o.onBeforeRender = (_r, _s, _c, _g, using, group) => {
@@ -956,6 +982,7 @@ export class Surfaces {
       });
     };
     walk(scene, false);
+    this.crowds.send();
 
     const bg = scene.background,
       sh = r.shadowMap.autoUpdate,

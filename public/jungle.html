@@ -151,11 +151,16 @@
             await new Promise((r) => setTimeout(r, 100));
             painterly.quality = 'full';
             const plain = await time(draw),
-              full = await time(() => painterly.paint(draw, 1 / 60));
+              // Also with every plant drawn, in view or not, as it was before.
+              crowds = painterly.painter.surfaces.crowds;
+            crowds.on = false;
+            const whole = await time(() => painterly.paint(draw, 1 / 60));
+            crowds.on = true;
+            const full = await time(() => painterly.paint(draw, 1 / 60));
             painterly.quality = 'low';
             for (let i = 0; i < 24; i++) painterly.paint(draw, 0.05); // let it settle
             const low = await time(() => painterly.paint(draw, 1 / 60));
-            $('out').textContent = [`${width} x ${height}, game quality ${game.tier}`, line('Game alone', plain), line('Painted', full), line('Painted, lowest quality', low)].join('\n');
+            $('out').textContent = [`${width} x ${height}, game quality ${game.tier}`, line('Game alone', plain), line('Painted, with plants out of view', whole), line('Painted', full), line('Painted, lowest quality', low)].join('\n');
           } catch (e) {
             fail(e);
           } finally {

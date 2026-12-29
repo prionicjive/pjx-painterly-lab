@@ -323,6 +323,58 @@ async function check() {
   painterly.progress = 1;
   expect(state() === before && gl.getError() === 0, 'the new looks changed the renderer, camera or scene');
 
+  // Crowds all around the camera: leaving out the copies out of view must change neither the page's picture nor the painting.
+  const crowd = new THREE.Scene(),
+    eye = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100),
+    knot = new THREE.TorusKnotGeometry(0.4, 0.15, 48, 6),
+    swaying = material(0xc2452d);
+  swaying.onBeforeCompile = waves.onBeforeCompile;
+  crowd.add(new THREE.HemisphereLight(0xbfd8ff, 0x80603c, 3));
+  const rings = [material(0x7d8f4e), swaying].map((m, k) => {
+    const ring = new THREE.InstancedMesh(knot, m, 60);
+    for (let i = 0; i < 60; i++) {
+      const a = (i / 60) * 2 * Math.PI;
+      ring.setMatrixAt(i, new THREE.Matrix4().makeRotationY(i).setPosition((4 + k * 3) * Math.sin(a), Math.sin(i * 2), (4 + k * 3) * Math.cos(a)));
+      if (!k) ring.setColorAt(i, new THREE.Color().setHSL(i / 60, 0.7, 0.5));
+    }
+    crowd.add(ring);
+    return ring;
+  });
+  const { width: cw, height: ch } = renderer.domElement,
+    pixels = () => {
+      const px = new Uint8Array(cw * ch * 4);
+      gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return px;
+    },
+    alike = (a, b) => a.every((v, i) => v === b[i]),
+    round = (culled) => {
+      for (const r of rings) r.frustumCulled = culled;
+      const p = new Painterly(renderer, { quality: 'full' }),
+        got = { triangles: 0, pages: [], paintings: [] };
+      for (let i = 0; i < 6; i++) {
+        eye.rotation.y = i * 0.4;
+        p.paint(() => {
+          renderer.render(crowd, eye);
+          got.triangles = renderer.info.render.triangles;
+          got.pages.push(pixels());
+        }, 0.1);
+        got.paintings.push(pixels());
+      }
+      p.render(crowd, eye, 0.1);
+      got.paintings.push(pixels());
+      p.dispose();
+      return got;
+    },
+    sparing = round(true),
+    whole = round(false);
+  numbers.crowd = { triangles: whole.triangles, drawn: sparing.triangles };
+  expect(sparing.triangles < whole.triangles / 2, 'copies out of view were drawn');
+  expect(sparing.pages.every((p, i) => alike(p, whole.pages[i])), 'leaving out copies changed the picture of the page');
+  expect(sparing.paintings.every((p, i) => alike(p, whole.paintings[i])), 'leaving out copies changed the painting');
+  expect(rings.every((r) => r.count === 60 && r.instanceMatrix.isInstancedBufferAttribute && !Object.hasOwn(r, 'onBeforeRender')), 'a crowd was changed');
+  for (const r of rings) r.frustumCulled = true;
+  expect(gl.getError() === 0, 'drawing a crowd made WebGL report an error');
+
   // A lost context comes back empty.
   paint(painterly, 15);
   const kept = average();
@@ -347,11 +399,13 @@ async function check() {
   other.shadowMap.enabled = true;
   other.setSize(240, 135);
   other.render(scene, camera);
+  other.render(crowd, eye);
   // Drawing into a target makes three.js keep a second version of the scene's own programs, until its materials go.
   const once = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType });
   other.setRenderTarget(once);
   other.toneMapping = THREE.NoToneMapping;
   other.render(scene, camera);
+  other.render(crowd, eye);
   other.setRenderTarget(null);
   once.dispose();
   numbers.gpu = [count()];
@@ -372,12 +426,15 @@ async function check() {
     }, 0.1);
     other.setViewport(0, 0, 220, 150);
     expect(painterly.blind, 'two views were taken for one');
+    for (let i = 0; i < 4; i++) painterly.render(crowd, eye, 0.1);
+    paint(painterly, 1);
     if (quality === 'full') numbers.gpu.push(count());
     painterly.dispose();
     numbers.gpu.push(count());
     // The scene's own things stay, and drawing it makes them again if they went.
     other.setSize(240, 135);
     other.render(scene, camera);
+    other.render(crowd, eye);
   }
   const [first, , , end] = numbers.gpu;
   expect(JSON.stringify(first) === JSON.stringify(end), 'dispose left something on the GPU');
