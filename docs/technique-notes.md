@@ -1024,7 +1024,18 @@ Jungle Trail, 480 x 270, Dabs, usual frames. "Time" is on a CPU renderer, where 
 - **The pool's reflection was sometimes taken for the scene.** It is drawn with a camera of its own and can hold more triangles than the picture. The painter then read the surfaces from the wrong camera for a frame, or read them late. It now goes by the size of the drawing first.
 - **Looked at and dropped:** leaving out plants hidden behind others. That would be 5-16% of what is left, and it needs depths from an earlier frame, so plants would come out late from behind a tree.
 - Sorting out the copies takes the processor about 0.3 ms a frame on the cloud machine, and all that comes with it about 5% of a frame's work there.
-- **Frame time has not been measured on a real GPU.** The button on `/jungle.html` now times both ways in one run.
+
+Frame time from the button on `/jungle.html`, which now times both ways in one run. Game quality "high", one run, pasted as 654 x 952, probably with its leading 1 lost. Probably the M5 laptop: the result does not name the machine.
+
+| Whole frame | ms (frames a second) | Added by painting |
+|---|---|---|
+| Game alone | 15.8 (63) | |
+| Painted, all copies drawn, as before | 26.1 (38) | 10.3 |
+| Painted, only copies in view | 25.0 (40) | 9.2 |
+| Painted, lowest quality, only copies in view | 20.4 (49) | 4.6 |
+
+- It saves 1.1 ms, or 4% of the frame. With one run, part of that may be chance.
+- **So drawing the plants again is not the main cost**, as "A real game" guessed. About 40% fewer triangles of plants in two drawings gave only this much. Where the other 9.2 ms go has not been split up on a real GPU.
 
 ## Ideas, not yet tried
 
