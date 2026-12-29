@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Jungle Trail, painted</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <!--
+      Someone else's three.js game, painted. None of its code is in this repository: the browser fetches it from its author's own
+      repository, always the same version, and all that is changed is what its `render` calls. This page is not built by Vite,
+      because the game and the painter must share one copy of three.js. The painter is lib/, which `npm run build` puts beside it.
+    -->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #05070a;
+        color: #e8ebe2;
+        font: 14px/1.5 system-ui, sans-serif;
+      }
+      #view {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        touch-action: none;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        pointer-events: none;
+      }
+      #panel {
+        position: fixed;
+        left: 12px;
+        top: 12px;
+        width: 250px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: #0b100cdd;
+      }
+      #panel.away {
+        display: none;
+      }
+      #panel h1 {
+        margin: 0 0 6px;
+        font-size: 16px;
+      }
+      #panel p {
+        margin: 6px 0;
+      }
+      #panel label {
+        display: block;
+        margin: 6px 0;
+      }
+      #panel a {
+        color: #b7dba6;
+      }
+      #panel button,
+      #panel select {
+        font: inherit;
+      }
+      #out {
+        white-space: pre-line;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view" aria-label="The game"></canvas>
+    <div id="boot" role="status">Growing the jungle. This takes a few seconds.</div>
+    <div id="panel" hidden>
+      <h1>Jungle Trail, painted</h1>
+      <p>Click the picture to walk with the mouse and W A S D. Esc frees the mouse. While walking, 1 to 5 jump ahead: 5 is the waterfall.</p>
+      <label><input type="checkbox" id="on" checked /> Painted (P)</label>
+      <label>Style (B) <select id="style"></select></label>
+      <label><input type="checkbox" id="body" /> Leave my hands and legs unpainted</label>
+      <p>H hides this panel.</p>
+      <button id="time">Test the speed here</button>
+      <p id="out" role="status"></p>
+      <p>
+        <a href="https://github.com/StarKnightt/jungle-trail">Jungle Trail</a> is by Prasenjit (StarKnightt), under the MIT license.
+        <a href="/">Painterly Lab</a>
+      </p>
+    </div>
+    <script type="module">
+      import { Painterly, STYLES } from './lib/index.js';
+
+      const $ = (id) => document.getElementById(id),
+        fail = (e) => {
+          $('boot')?.remove();
+          $('panel').hidden = false;
+          $('out').textContent = `It did not start: ${e.message ?? e}`;
+        };
+      import('https://cdn.jsdelivr.net/gh/StarKnightt/jungle-trail@89820b205d515dbbc1fc084b532d5d7e289ab5b1/src/main.js').then(start).catch(fail);
+
+      async function start() {
+        while (!window.__game) await new Promise((r) => setTimeout(r, 200)); // on a phone it asks first
+        const game = window.__game,
+          draw = game.render.bind(game),
+          painterly = new Painterly(game.renderer);
+        // This is all it takes.
+        game.render = () => ($('on').checked ? painterly.paint(draw) : draw());
+
+        $('panel').hidden = false;
+        for (const name of Object.keys(STYLES)) $('style').add(new Option(name));
+        $('style').onchange = () => painterly.setStyle($('style').value);
+        $('body').onchange = () => (painterly.sharp = $('body').checked ? (o) => o.name.startsWith('body-') : null);
+        addEventListener('keydown', (e) => {
+          if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+          if (e.code === 'KeyP') $('on').checked = !$('on').checked;
+          if (e.code === 'KeyH') $('panel').classList.toggle('away');
+          if (e.code === 'KeyB') {
+            $('style').selectedIndex = ($('style').selectedIndex + 1) % $('style').length;
+            $('style').onchange();
+          }
+        });
+        for (const x of $('panel').querySelectorAll('input,select')) x.addEventListener('change', () => x.blur()); // or keys would change it
+
+        // Frames drawn one after the other, each batch timed until the GPU is done.
+        $('time').onclick = async () => {
+          const { renderer } = game,
+            gl = renderer.getContext(),
+            { width, height } = renderer.domElement,
+            batch = Number(new URLSearchParams(location.search).get('frames')) || 60,
+            { quality } = painterly,
+            time = async (what) => {
+              for (let i = 0; i < batch / 4; i++) what();
+              await new Promise((r) => setTimeout(r, 50));
+              const done = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+              done();
+              const from = performance.now();
+              for (let i = 0; i < batch; i++) what();
+              done();
+              return (performance.now() - from) / batch;
+            },
+            line = (name, ms) => `${name}: ${ms.toFixed(1)} ms (${Math.round(1000 / ms)} fps)`;
+          $('time').disabled = true;
+          $('out').textContent = 'Testing. It takes a few seconds.';
+          game.setPaused(true);
+          try {
+            await new Promise((r) => setTimeout(r, 100));
+            painterly.quality = 'full';
+            const plain = await time(draw),
+              full = await time(() => painterly.paint(draw, 1 / 60));
+            painterly.quality = 'low';
+            for (let i = 0; i < 24; i++) painterly.paint(draw, 0.05); // let it settle
+            const low = await time(() => painterly.paint(draw, 1 / 60));
+            $('out').textContent = [`${width} x ${height}, game quality ${game.tier}`, line('Game alone', plain), line('Painted', full), line('Painted, lowest quality', low)].join('\n');
+          } catch (e) {
+            fail(e);
+          } finally {
+            painterly.quality = quality;
+            game.setPaused(false);
+            $('time').disabled = false;
+          }
+        };
+      }
+    </script>
+  </body>
+</html>

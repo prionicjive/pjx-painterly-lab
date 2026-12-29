@@ -922,7 +922,7 @@ Frame time on the M5 laptop at 1718 x 1222, one run each. "Before" is the run in
 
 ## A real game
 
-29 December 2026. Jungle Trail (StarKnightt/jungle-trail, MIT, commit 89820b2), a first-person walk through 5 million triangles of plants, with wind, shadows, light shafts, water and a chain of effects, on three.js 0.170. It runs unchanged on a page that is not on the live site yet, because it is too slow: `game.render` is wrapped in `painterly.paint`, and nothing else is touched.
+29 December 2026. Jungle Trail (StarKnightt/jungle-trail, MIT, commit 89820b2), a first-person walk through 5 million triangles of plants, with wind, shadows, light shafts, water and a chain of effects, on three.js 0.170. It runs unchanged at `/jungle.html`: `game.render` is wrapped in `painterly.paint`, and nothing else is touched.
 
 - **What already worked.** The scene is found behind the effects, and strokes ride on leaves that the game's own shader bends. 0.0-0.5% bare canvas at four places at 640 x 360, walking and looking down (Dabs, 30 steps a second), and 90-95% of strokes live on for 1/6 s while walking or jogging.
 - **What broke: gray things.** Stone and falling water came out speckled orange and blue. Each stroke's shift of hue was the same size on any color, and it swamps a muted one. It is now down to 30% of that on gray, and full on strong colors. This is for all scenes: Ballroom looks the same, and pale skin in Portrait slightly calmer. Coverage, layers and slide in both stay within 0.03, and `follows` in Portrait went from 0.52 to 0.50.
@@ -937,16 +937,20 @@ What stays weak:
 - **Speed**, below. The surface pass draws the game's plants once more, and their own shaders twice for each corner, because the wind moves them. On a CPU renderer that pass is about a fifth of the time of a painted frame.
 - A capture that stops within 2.5 s of a repaint shows bare canvas around near leaves that the live page would have filled.
 
-Frame time from a button on that page, one run, at 654 x 952 with the game at its "high" quality. Probably the M5 laptop: the result does not name the machine.
+Frame time from the button on `/jungle.html`, with the game at its "high" quality, one run each, about 25 minutes apart. The first is from before the changes below, the second from after. The first was pasted as 654 x 952, probably with its leading 1 lost. Probably the M5 laptop: the results do not name the machine.
 
-| Whole frame | ms (frames a second) | Added by painting |
-|---|---|---|
-| Game alone | 23.4 (43) | |
-| Painted, full quality | 35.9 (28) | 12.5 ms |
-| Painted, lowest quality | 29.4 (34) | 6.0 ms |
+| Whole frame, ms (frames a second) | Before | After | Added by painting, before / after |
+|---|---|---|---|
+| Game alone | 23.4 (43) | 15.4 (65) | |
+| Painted, full quality | 35.9 (28) | 25.3 (39) | 12.5 / 9.9 |
+| Painted, lowest quality | 29.4 (34) | 21.2 (47) | 6.0 / 5.8 |
 
-- The game alone misses 60 fps there, so no change to the painter can reach it at that setting.
-- The lowest level paints a quarter of the pixels with fewer than half of the strokes, yet still adds 6.0 ms. So much of the cost follows neither. The second drawing of the plants is the likely cause, but the passes were not timed one by one.
+- **The runs do not compare well.** The game alone, which did not change, took a third less time in the second. So most of the gain is not from the painter, and how much is cannot be told.
+- The game alone just passes 60 fps, so no painter that adds more than 1 ms can keep it there at that setting.
+- The lowest level paints a quarter of the pixels with fewer than half of the strokes, yet still adds about 6 ms. So much of the cost follows neither. See the next point.
+- **What was found later.** Most of the preparation was wasted. The jungle holds 14,000 objects, about 340 of them in view, and each frame the surface pass prepared all of them and worked out all their places again. It now does so only for what is in view. On the cloud machine's processor that went from 28 to 6 ms a frame, where the game's own drawing takes 5. On the laptop it hardly moved the lowest quality, so that was not the main cost there. Drawing the 4.6 million corners of the plants again is what is left as a likely cause; on a CPU renderer that is about four fifths of the pass.
+- Each corner also turned a normal that was then thrown away. Without that, the pass takes about 7% less time on a CPU renderer.
+- The surface data is identical, bit for bit, on the five game frames compared: standing, jogging, two in a fast turn, and at the waterfall.
 - The button pauses the game, so its own automatic quality, which steps down when frames are slow, does not act during the test.
 
 ## Ideas, not yet tried
