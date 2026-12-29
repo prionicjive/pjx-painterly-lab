@@ -1038,22 +1038,31 @@ Frame time from the button on `/jungle.html`, which timed both ways in one run. 
 - **So drawing the plants again is not the main cost**, as "A real game" guessed. About 40% fewer triangles of plants in two drawings gave only this much. Where the rest goes is below.
 - **A bug, fixed the same day.** Where every crowd in a scene cast a shadow, three.js never registered the buffer with the copies in view, and drew the copies flat at the origin. The page's picture could turn black. three.js updates a mesh once in each of its frames, and the shadow map had used that up. Jungle Trail was spared, because about 100 of its 220 crowds in view cast no shadow (checked at its low and high quality). `tools/package-check.mjs` now has shadows on its copies.
 
-**What each part costs.** The button on `/jungle.html` now draws frames that stop short, each time one part later, and takes the difference, because GPU timer queries are wrong on Apple's GPUs. M5 laptop, 1654 x 952, painted at 1770 x 1019, game quality "high", one run, the middle of three rounds. The game alone took 15.9 ms (63 fps), painted 25.3 (40), and at the lowest quality 20.7 (48).
+**What each part costs.** The button on `/jungle.html` now draws frames that stop short, each time one part later, and takes the difference, because GPU timer queries are wrong on Apple's GPUs. M5 laptop, one run at each of two game settings, the middle of three rounds. The game's "low" setting draws fewer pixels and smaller shadows.
 
-| Part | Adds, ms |
-|---|---|
-| Watch the game draw, without plants out of view | -0.6 |
-| Read surfaces | 2.4 |
-| Copy the game's picture, with its smaller versions | 1.8 |
-| Flow | 1.0 |
-| Update strokes | 1.8 |
-| Draw strokes | 2.7 |
-| Finish | 0.2 |
+| Whole frame, ms (frames a second) | Game on "high" | Game on "low" |
+|---|---|---|
+| Size, painted at | 1654 x 952, 1770 x 1019 | 1240 x 714, 1327 x 764 |
+| Game alone | 15.9 (63) | 9.9 (101) |
+| Painted | 25.3 (40) | 17.1 (59) |
+| Painted, lowest quality | 20.7 (48) | 14.0 (71) |
 
-- **No part stands out.** Painting adds 9.4 ms, about what it adds to the lab's own Ballroom (9.1 ms at a similar size). So it is the painter's usual cost, not something this game brings on.
-- Leaving out plants pays back 0.6 ms in the game's own drawing.
-- The game alone uses 15.9 of the 16.7 ms that 60 fps allows. Even free painting would only just reach it at that setting.
-- The page's JavaScript takes 3.0 ms for the game and 5.1 painted. Part of that runs while the GPU is busy, so it does not simply add up.
+| Part | Adds on "high", ms | Adds on "low", ms |
+|---|---|---|
+| Watch the game draw, without plants out of view | -0.6 | -0.9 |
+| Read surfaces | 2.4 | 1.8 |
+| Copy the game's picture, with its smaller versions | 1.8 | 2.4 |
+| Flow | 1.0 | 0.5 |
+| Update strokes | 1.8 | 1.3 |
+| Draw strokes | 2.7 | 1.9 |
+| Finish | 0.2 | 0.1 |
+
+- **On "low", the painted game just misses 60 fps** at full painting quality (17.1 ms against 16.7) and passes it at the lowest. "Auto" steps in only below about 52 fps, so it would stay at full quality there.
+- Copying the picture did not get cheaper with 44% fewer pixels. That may be chance, or a cost that does not depend on size. It has not been looked into.
+- **No part stands out** on "high". Painting adds 9.4 ms, about what it adds to the lab's own Ballroom (9.1 ms at a similar size). So it is the painter's usual cost, not something this game brings on.
+- Leaving out plants pays back 0.6-0.9 ms in the game's own drawing.
+- The game alone uses 15.9 of the 16.7 ms that 60 fps allows. Even free painting would only just reach it on "high".
+- The page's JavaScript takes 3.0 ms for the game and 5.1 painted (2.9 and 4.9 on "low"). Part of that runs while the GPU is busy, so it does not simply add up.
 
 ## Ideas, not yet tried
 
