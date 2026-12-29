@@ -448,7 +448,12 @@ function backdrop(o: THREE.Object3D, m: THREE.Material, eye: THREE.Vector3): boo
 /** Smaller points than this, in pixels, carry no strokes of their own: a stroke cannot sit on a speck. */
 const SMALLEST_POINT = 3;
 
+/** Objects with an id above this are shown as the page drew them. The rest get ids below it. Low enough to leave room for the fraction in `mNear`. */
+export const SHARP = 131071;
+
 export class Surfaces {
+  /** Which objects to leave unpainted, with all that is in them. */
+  sharp: ((o: THREE.Object3D) => boolean) | null = null;
   readonly ids = new WeakMap<THREE.Object3D, number>();
   private nextId = 1;
   private readonly mats = makePlain();
@@ -778,7 +783,9 @@ export class Surfaces {
       to.stencilZPass = from.stencilZPass;
     };
 
+    const plain = new Set<THREE.Object3D>();
     scene.traverse((o) => {
+      if (this.sharp && ((o.parent && plain.has(o.parent)) || this.sharp(o))) plain.add(o);
       const mesh = o instanceof THREE.Mesh;
       if (!mesh && !(o instanceof THREE.Points) && !(o instanceof THREE.Sprite)) {
         if (o instanceof THREE.Line) {
@@ -788,8 +795,9 @@ export class Surfaces {
         }
         return;
       }
-      const id = this.ids.get(o) ?? this.nextId++;
-      this.ids.set(o, id);
+      const own = this.ids.get(o) ?? 1 + (this.nextId++ % (SHARP - 1)),
+        id = own + (plain.has(o) ? SHARP : 0);
+      this.ids.set(o, own);
       const real = o.material as THREE.Material | THREE.Material[],
         list = Array.isArray(real) ? real : [real];
       const prev: Previous = this.prev.get(o) ?? {

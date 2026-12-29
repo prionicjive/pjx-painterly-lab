@@ -158,6 +158,23 @@ async function check() {
   shots.painted = renderer.domElement.toDataURL('image/png');
   expect(shots.painted !== original, 'nothing was painted');
   expect(state() === before, 'the renderer, camera or scene was changed');
+  // How far the painting is from the scene, on average, with everything painted and with every object left as it is.
+  const away = (sharp) => {
+    painterly.sharp = sharp;
+    paint(painterly, 1);
+    const read = () => {
+        const px = new Uint8Array(renderer.domElement.width * renderer.domElement.height * 4);
+        gl.readPixels(0, 0, renderer.domElement.width, renderer.domElement.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      },
+      a = read();
+    renderer.render(scene, camera);
+    const b = read();
+    return a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+  };
+  numbers.sharp = { painted: away(null), left: away(() => true) };
+  painterly.sharp = null;
+  expect(numbers.sharp.left < numbers.sharp.painted / 3, 'objects that should stay sharp were painted');
 
   // Without perspective, and with nothing behind the scene.
   const tall = 2.6,
