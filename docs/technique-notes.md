@@ -856,7 +856,37 @@ What went wrong first:
 - three.js's example pages: coverage is the same on the four compared (0.0-0.1% bare), and strokes stay as long, within a point. Colors are 0.3-1.8 levels of 255 further off on the three with large pale grounds: 4.3 to 4.7 (webgl_lights_hemisphere), 6.1 to 7.9 (webgl_animation_skinning_morph) and 4.9 to 5.2 (webgl_shadowmap).
 - From the finished picture alone, coverage is the same (0.1-0.2% bare) and motion is found as well.
 - Still weak: a few specks of bare canvas on far horizons, and shadows on a wall are looser than before in Contour.
-- **Frame time has not been measured.** There is up to 14% more paint on each pixel. All styles now run the shader code that only some did before, accents are worked out in an extra pass over the fine strokes, and the finish reads up to six more places per pixel. The speed test on the lab page times Dabs and Swirl without the four as well.
+- There is up to 14% more paint on each pixel.
+
+Frame time on the M5 laptop at 1718 x 1222, one run, before the change below. "Before" is the run in "Small brushes, second round", hours earlier. "Four at 0" is from the same run as "After". Ballroom and Dabs unless noted. Not timed on the RTX 4080.
+
+| Whole frame, ms (frames a second) | Before | After | Four at 0 |
+|---|---|---|---|
+| Size 0.6 | 14.4 (69) | 16.6 (60) | not measured |
+| Size 1 | 10.3 (97) | 11.5 (87) | 10.0 (100) |
+| Swirl | 14.2 (70) | 16.7 (60) | 14.7 (68) |
+| Sunlit | 10.2 (98) | 12.0 (83) | |
+| Blocks | 8.1 (123) | 8.5 (118) | |
+| Contour | 13.4 (75) | 15.0 (67) | |
+| Lamplit | 11.1 (90) | 12.5 (80) | |
+| With effects | 10.9 (92) | 11.9 (84) | |
+| Tabletop | 9.1 (109) | 10.2 (98) | |
+| Valley | 8.8 (114) | 10.0 (100) | |
+| Garden | 10.8 (92) | 12.0 (83) | |
+| Glass | 10.7 (93) | 11.9 (84) | |
+| Campfire | 9.4 (106) | 10.7 (93) | |
+| Studio | 9.3 (108) | 10.4 (96) | |
+| Portrait | 7.8 (129) | 8.8 (113) | |
+| Knight | 8.9 (112) | 10.0 (100) | |
+| Flowers | 9.3 (107) | 10.6 (94) | |
+| Chess | 11.8 (85) | 13.0 (77) | |
+| Tokyo | 10.7 (94) | 11.9 (84) | |
+| Lantern | 7.5 (133) | 8.3 (120) | |
+
+- The four settings cost 1.5 ms in Dabs and 2.0 in Swirl. That left Swirl and size 0.6 right at 60 fps.
+- **What was done.** Everything about a stroke that does not depend on the corner (its size, colors, accents and the look around it) was worked out again at every corner, and twice for strokes that hide others. `mLook` now does it once per stroke, and the corners read two small texels. This is for all strokes, not only what the four settings added.
+- The painting is the same but for rounding: at 640 x 360, at most 0.1% of pixels differ by more than 8 levels of 255 (Dabs in Ballroom, Contour in Portrait, Swirl in Glass, and Tabletop with the four at 0). Coverage, layers, slide, follows and slip are unchanged in Ballroom, in Dabs, Swirl and from the picture alone.
+- On a CPU renderer at 640 x 360, which only counts the arithmetic, a whole frame takes 12-13% less time (Dabs, Swirl and Dabs at size 0.6). **It has not been timed on a real GPU yet.**
 
 ## Ideas, not yet tried
 
