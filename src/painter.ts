@@ -73,6 +73,8 @@ export interface BrushStyle {
   // What gives the subject weight, in any style. All leave the painting as it is at 0.
   /** Quiets what lies far behind the subject, and plain places: fewer, broader, flatter strokes and softer edges. */
   calm: number;
+  /** Stops strokes at sharp changes of color on one surface, such as the edge of a shadow, and not only where the surface ends. */
+  hold: number;
   /** Two colors on one brush, so that each stroke is streaked and changes along its way. */
   streak: number;
   /** Paint that is heavy in the lights and thin in the darks, and casts small shadows. */
@@ -211,6 +213,7 @@ const PLAIN = {
   body: 0,
   bare: 0.38,
   detail: 1,
+  hold: 0,
   calm: 1,
   streak: 0.6,
   impasto: 0.7,
@@ -335,6 +338,7 @@ export const STYLES: Record<StyleName, BrushStyle> = {
   // Flat strong colour inside drawn outlines.
   Contour: {
     ...PLAIN,
+    hold: 1,
     calm: 1,
     streak: 0.3,
     impasto: 0.4,
@@ -728,7 +732,7 @@ float a=see?textureLod(ldr,v,0.).a:1.;o0=vec4(clamp(c,0.,1.)*a,a);}`,
 uniform sampler2D s0,s1,s2,ldr,flow,gNear;
 uint packed(vec3 c){uvec3 u=uvec3(clamp(c,0.,1.)*vec3(2047.,2047.,1023.)+.5);return u.r|u.g<<11|u.b<<22;}
 uint bytes(vec4 c){uvec4 u=uvec4(clamp(c,0.,1.)*255.+.5);return u.x|u.y<<8|u.z<<16|u.w<<24;}
-uniform float widthPx,lengthPx,vary,loose,variety,byColour,mass,lift,tint,broken,mute,lost,body,calm,streak,impasto,accent;uniform vec3 lights,shades;
+uniform float widthPx,lengthPx,vary,loose,variety,byColour,mass,lift,tint,broken,mute,lost,body,calm,streak,impasto,accent,hold;uniform vec3 lights,shades;
 // The colour a painter would mix for what is seen here. r: random, -0.5 to 0.5.
 vec3 mixed(vec3 c,vec4 r){float y=luma(c),Y=max(0.,lift+(1.-lift)*y),v=Y*5.+.25+r.w*.2;
  Y=mix(Y,(floor(v)-.25+smoothstep(.25,.75,fract(v)))/5.,mass);vec3 k=(c-y)*min(1.6,(Y+.02)/(y+.02));
@@ -760,9 +764,15 @@ void main(){o0=o1=uvec4(0u);ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
  bool thin=L==3&&mk==1.;if(thin){W=max(W,1.2);Ln*=2.;}   // laid on a line or a dot of the picture
  Ln=max(Ln,W*1.1);
  float an=thin?0.:(r.z-.5)*.45*vary;t=mat2(cos(an),sin(an),-sin(an),cos(an))*t;
+ // Stop at a sharp change of color on the same surface, such as the edge of a shadow. A slow change, as on a wall lit from one side,
+ // does not count: that takes a jump between two neighbors out of the places looked at.
+ vec4 own=vec4(0.);bool held=false;if(hold>0.&&L<3&&!inked){float jump=0.;vec3 mid=textureLod(ldr,q.xy,1.).rgb;
+  for(int i=0;i<4;i++){vec2 o=(i<2?t*Ln:vec2(-t.y,t.x)*W)*(i%2==0?1.:-1.)/res;vec3 was=mid;
+   for(int j=1;j<4;j++){vec3 e=textureLod(ldr,q.xy+o*float(j)/3.,1.).rgb;jump=max(jump,distance(e,was));was=e;}}
+  float sure=hold*smoothstep(.08,.16,jump);if(sure>0.){held=true;own=vec4(mid,mix(1.,max(.05,.3*jump),sure));b.rgb=mix(b.rgb,mid,sure);}}   // the pool's color is a blur of both sides
  // How thick its paint is, then where its picture is on the brush texture: which column, which row, whether it is flipped, whether it
  // is laid on something thin, and whether it goes on last.
- float thick=mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,place=floor(r.w*4.)+4.*mk+(r.z>.5?0.:16.)+(thin?32.:0.)+(inked||lay!=0.?64.:0.);
+ float thick=mk==1.?.9:mk==2.?.55:mk==3.?1.3:1.,place=floor(r.w*4.)+4.*mk+(r.z>.5?0.:16.)+(thin?32.:0.)+(inked||lay!=0.?64.:0.)+(held?128.:0.);
  float neat=L==3?.5:1.,spill=loose*neat;   // the finest brush keeps to its shape and colour
  uint base=byColour>0.?packed(textureLod(ldr,q.xy,max(0.,log2(widthPx*k)-2.2)).rgb):0u;   // a drawn line is not the color of what it lies on
  vec3 seen=b.rgb;
@@ -772,12 +782,12 @@ void main(){o0=o1=uvec4(0u);ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
  b.rgb=mixed(seen,(h42(vec2(b.w*631.,c.w*241.))-.5)*(1.-.6*quiet));
  if(lay!=0.)b.rgb=clamp(lay>0.?mix(b.rgb,b.rgb*1.15+vec3(.17,.15,.11),lay):b.rgb*(1.+.45*lay),0.,1.);
  // The finest brush draws lines and dots, so its strokes keep off places of another color.
- vec4 own=vec4(0.);if(L==3&&!inked){own.rgb=textureLod(ldr,q.xy,0.).rgb;if(thin)own.rgb=seen;own.w=max(.12,.5*distance(own.rgb,textureLod(ldr,q.xy,3.).rgb));}
+ if(L==3&&!inked){own.rgb=textureLod(ldr,q.xy,0.).rgb;if(thin)own.rgb=seen;own.w=max(.12,.5*distance(own.rgb,textureLod(ldr,q.xy,3.).rgb));}
  neat*=1.-.6*quiet;
  vec3 col=b.rgb;float y=luma(col);r=h42(vec2(c.w*511.,b.w*377.))-.5;
  // The second color on the brush: what lies at the end of its way, and a warmer or cooler, lighter or darker mix of its own.
  vec3 two=col;if(streak>0.&&!inked){vec3 there=mixed(textureLod(ldr,q.xy+t*Ln*1.3/res,max(0.,log2(widthPx*k)-1.5)).rgb,(h42(vec2(b.w*631.,c.w*241.))-.5)*(1.-.6*quiet)),off=there-col;
-  off*=1.-smoothstep(.12,.3,length(off));float warm=r.w>0.?1.:-1.;
+  off*=held?0.:1.-smoothstep(.12,.3,length(off));float warm=r.w>0.?1.:-1.;
   two=col+streak*(off+(neat*(.12+.88*y)*(1.-.6*smoothstep(.75,1.,y))*(warm*vec3(.17,.02,-.18)+(r.x>0.?.13:-.13))));neat*=1.-.35*streak;}
  col+=vary*neat*(r.x*.16*(.35+y)+vec3(r.y,-.25*r.y,-r.y)*.14*(.4+y)+vec3(.3*r.z,-r.z,.6*r.z)*.05);
  // Its direction before it bends, size, how far it may spill past an edge and reach off its surface, thickness and place.
@@ -811,6 +821,7 @@ void main(){o0=o1=uvec4(0u);ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
       streak: 0,
       impasto: 0,
       accent: 0,
+      hold: 0,
     },
     0,
   );
@@ -962,6 +973,8 @@ void main(){ivec2 ij=ivec2(int(position.x),gl_InstanceID);vec4 a=texelFetch(s0,i
 out vec2 vT;flat out vec4 vPlane;flat out float vId;flat out uvec3 vA;
 #ifndef CORE
 flat out uvec3 vB;   // its color, the color it must keep to, its second color
+#elif defined(HOLD)
+flat out uint vOwn;   // the color it must keep to
 #endif
 #ifdef BY_COLOUR
 flat out uint vBase;
@@ -972,7 +985,7 @@ void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_Ins
  n=rows[L]*${N}-1-first-n;   // topmost first
 #endif
  n+=first;ivec2 ij=ivec2(n%${N},n/${N});gl_Position=vec4(9.,9.,9.,1.);uvec4 how=texelFetch(k0,ij,0);if(how.y==0u)return;   // an empty slot
- int place=int(unpackHalf2x16(how.w).y);bool top=(z8&4)>0,thin=(place&32)>0;if((place>63)!=top)return;   // outlines and accents go on last
+ int place=int(unpackHalf2x16(how.w).y);bool top=(z8&4)>0,thin=(place&32)>0;if((place&64)>0!=top)return;   // outlines and accents go on last
  vec4 a=texelFetch(s0,ij,0);vec3 q=proj(a.xyz);
  vec2 t=normalize(unpackSnorm2x16(how.x)),size=unpackHalf2x16(how.y),room=unpackHalf2x16(how.z);float W=size.x,Ln=size.y;
  vec2 p=q.xy*res,at=position.xy*(thin?1.:.94);   // the brush texture is clear beyond this
@@ -991,6 +1004,9 @@ void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_Ins
 #if defined(CORE) && defined(BY_COLOUR)
  vBase=texelFetch(k1,ij,0).w;
 #endif
+#if defined(CORE) && defined(HOLD)
+ vOwn=texelFetch(k1,ij,0).y;
+#endif
  // Later strokes are nearer. The visible paint sits half a step in front of its own core, so it is never hidden by it.
  float order=float(n)+1.;
 #ifndef CORE
@@ -1002,6 +1018,8 @@ void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_Ins
 in vec2 vT;flat in vec4 vPlane;flat in float vId;flat in uvec3 vA;
 #ifndef CORE
 flat in uvec3 vB;uniform float streak;
+#elif defined(HOLD)
+flat in uint vOwn;
 #endif
 vec3 unpacked(uint c){return vec3(c&2047u,c>>11&2047u,c>>22)/vec3(2047.,2047.,1023.);}
 vec4 unbytes(uint c){return vec4(c&255u,c>>8&255u,c>>16&255u,c>>24)/255.;}
@@ -1010,7 +1028,7 @@ uniform sampler2D brush,gNear,ldr;uniform vec2 res;uniform float vary;
 uniform float byColour,colourLod;flat in uint vBase;
 #endif
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
-void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.y),paint=unpackHalf2x16(vA.z);float life=now.x,spill=now.y;int place=int(paint.y);bool thin=(place&32)>0;place&=31;
+void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.y),paint=unpackHalf2x16(vA.z);float life=now.x,spill=now.y;int place=int(paint.y);bool thin=(place&32)>0,held=place>127;place&=31;
  float up=clamp(vT.y,.01,.99);if(place>15)up=1.-up;
  vec4 b=texture(brush,.25*vec2(float(place&3)+clamp(vT.x,.004,.996),float(place>>2&3)+up),-.25);float a=smoothstep(.15,.6,b.a);
  float grown=clamp(abs(life),0.,1.);if(life>0.)a*=1.-smoothstep(grown*1.25-.2,grown*1.25,vT.x+.1*(b.r-.5));   // laid down from one end
@@ -1020,8 +1038,13 @@ void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.
  if(!thin){vec2 s=texelFetch(gNear,ivec2(clamp(at,0.,.99999)*res),0).xy;if((s.y<.5)!=(vId<.5))discard;   // distance and object there
  if(vId>.5){float off=abs(s.x*dot(vPlane.xyz,vec3(at*2.-1.,1.))+vPlane.w),tol=(abs(s.y-vId)<.5?1.1:.22);a*=1.-smoothstep(tol*.8,tol*1.2,off);if(a<.01)discard;}
  a*=1.-smoothstep(.06,.12,abs(fract(s.y)-fract(vId)));if(a<.01)discard;}   // stops at the rim of a glass. A thin line is held by its color alone
-#ifndef CORE
- vec4 own=unbytes(vB.y);if(own.w>0.){a*=1.-smoothstep(own.w,own.w*2.,distance(textureLod(ldr,gl_FragCoord.xy/res,0.).rgb,own.rgb));if(a<.01)discard;}
+#if defined(CORE) && defined(HOLD)
+ vec4 own=unbytes(vOwn);
+#elif !defined(CORE)
+ vec4 own=unbytes(vB.y);
+#endif
+#if !defined(CORE) || defined(HOLD)
+ if(own.w>0.){a*=1.-smoothstep(own.w,own.w*2.,distance(textureLod(ldr,held?at:gl_FragCoord.xy/res,0.).rgb,own.rgb));if(a<.01)discard;}
 #endif
 #ifdef BY_COLOUR
  a*=1.-smoothstep(.16,.34,distance(textureLod(ldr,at,colourLod).rgb,unpacked(vBase)))*byColour;if(a<.01)discard;
@@ -1771,6 +1794,7 @@ export class Painter {
       calm: p.calm,
       impasto: p.impasto,
       accent: p.accent,
+      hold: p.hold,
     });
     this.timer?.mark('Draw strokes');
     r.setRenderTarget(this.paint);
@@ -1781,8 +1805,11 @@ export class Painter {
       bare: p.bare,
     });
     // Only pictures without object ids need strokes to stop at a change of colour, so scenes do not pay for it.
-    if (byColour > 0 !== 'BY_COLOUR' in this.mStroke.defines) {
-      const on = byColour > 0 ? { BY_COLOUR: '' } : {};
+    // The core has to know what else stops a stroke, but only in styles that hold their edges.
+    const given = byColour > 0,
+      holds = p.hold > 0;
+    if (given !== 'BY_COLOUR' in this.mStroke.defines || holds !== 'HOLD' in this.mStroke.defines) {
+      const on = { ...(given && { BY_COLOUR: '' }), ...(holds && { HOLD: '' }) };
       this.mStroke.defines = on;
       this.mCore.defines = { ...on, CORE: '' };
       this.mStroke.needsUpdate = this.mCore.needsUpdate = true;

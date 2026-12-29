@@ -855,7 +855,7 @@ What went wrong first:
 - Slide went up a little, as in Lamplit, probably because the canvas texture under thin darks is fixed to the screen. Follows stayed within 0.05 or rose, so the strokes themselves hold about as before. Thicker relief also makes that score easier to raise.
 - three.js's example pages: coverage is the same on the four compared (0.0-0.1% bare), and strokes stay as long, within a point. Colors are 0.3-1.8 levels of 255 further off on the three with large pale grounds: 4.3 to 4.7 (webgl_lights_hemisphere), 6.1 to 7.9 (webgl_animation_skinning_morph) and 4.9 to 5.2 (webgl_shadowmap).
 - From the finished picture alone, coverage is the same (0.1-0.2% bare) and motion is found as well.
-- Still weak: a few specks of bare canvas on far horizons, and shadows on a wall are looser than before in Contour.
+- Still weak: a few specks of bare canvas on far horizons. (Shadows on a wall were looser in Contour; fixed since, see "Shadow edges in Contour".)
 - There is up to 14% more paint on each pixel.
 
 Frame time on the M5 laptop at 1718 x 1222, one run each. "Before" is the run in "Small brushes, second round". "First version" was timed hours later, and "Now", with the change below, two hours after that. Ballroom and Dabs unless noted. Not timed on the RTX 4080.
@@ -892,6 +892,33 @@ Frame time on the M5 laptop at 1718 x 1222, one run each. "Before" is the run in
 - On the laptop it took 5% off at the usual settings, on average, from 1% (Valley) to 8% (Swirl), and 6% off size 0.6. The unpainted scene took the same time in both runs. Everything passes 60 fps, apart from the two tests that draw buried paint too. Size 0.6 has the least to spare, at 64, then Swirl, at 65.
 - Against the version without the four settings, frames still take 7% longer on average.
 - With the four at 0, frames got slower (10.0 to 10.6 ms in Dabs), because there is no longer a shorter shader for that. No ready-made style uses it.
+
+## Shadow edges in Contour
+
+29 December 2026. "Weight on the subject" left shadows on walls loose in Contour. Its strokes are among the longest, and `calm` thins the medium ones that used to tidy up after them. Nothing stops a stroke at a shadow, because the wall is one surface. Strokes in Contour now stop at sharp changes of color too (`hold`).
+
+- **Two causes.** Lit strokes ran into the shadow. And strokes near its edge took a blurred color, half light and half shadow, which left dark smears on the lit side and red ones inside. Stopping the strokes alone cured only the first.
+- **Tried and dropped:** stopping only the two broad brushes, and only in quiet places. Some red was left inside the shadow.
+- The same rule makes shadows and tiles on the floor crisper.
+
+"Wrong side" is the share of pixels near a clear edge of light or color on one surface that are painted more like the other side. Contour, 640 x 360. Some of it comes from slow changes of light, so it does not reach 0.
+
+| Wrong side | Before | After |
+|---|---|---|
+| Ballroom, the column's shadow on the wall | 9.0% | 5.8% |
+| Ballroom, whole picture, still | 4.3% | 3.4% |
+| Ballroom, whole picture, moving, three moments | 3.7% | 3.0% |
+| Studio, whole picture, still | 5.0% | 4.6% |
+
+`tools/capture.mjs`, Contour, 480 x 270, scene and camera moving:
+
+| Scene | Bare canvas, before / after | Layers, before / after | Follows, before / after | Slide, before / after | Usual slip, before / after |
+|---|---|---|---|---|---|
+| Ballroom | 0.0 / 0.0% | 33.9 / 29.6 | 0.38 / 0.39 | 0.02 / 0.02 | 1.6 / 1.6° |
+| Portrait | 0.0 / 0.0% | 34.1 / 33.2 | 0.50 / 0.50 | 0.00 / 0.00 | not measured |
+
+- Dabs and Lamplit are identical, pixel for pixel (Ballroom). The other styles have it off too.
+- Frame time has not been measured on a real GPU. On a CPU renderer, which only counts the arithmetic, a Contour frame in Ballroom takes about 5% longer. A first version took a third longer, because the strokes that stop did not hide what is under them.
 
 ## Ideas, not yet tried
 
