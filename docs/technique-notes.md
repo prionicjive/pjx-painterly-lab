@@ -920,6 +920,46 @@ Frame time on the M5 laptop at 1718 x 1222, one run each. "Before" is the run in
 - Dabs and Lamplit are identical, pixel for pixel (Ballroom). The other styles have it off too.
 - Frame time has not been measured on a real GPU. On a CPU renderer, which only counts the arithmetic, a Contour frame in Ballroom takes about 5% longer. A first version took a third longer, because the strokes that stop did not hide what is under them.
 
+## Like a painting, and painting itself
+
+29 December 2026. Three looks were built as prototypes to compare. Taylor chose two, and Wet paint was taken out again. With the new looks off, the painting is identical to the version before, pixel for pixel (Dabs in Ballroom, Contour in Glass).
+
+**Paint it like this painting.** `study` in `src/reference.ts` measures a picture of a painting once, in about a second, and sets the ordinary style controls plus a palette. It copies no strokes.
+
+- **Colors.** The scene's colors get the painting's average and spread, then each stroke moves towards one of its 12 main colors. The second step makes it look like that painting; the first alone is a tint. Averaging between two main colors gives brown, so strokes have to choose. Where neighboring marks in the painting differ in color, as in Seurat's dots, neighboring strokes choose differently.
+- **Marks.** Width and length come from how far the picture resembles itself across and along the marks, leaving out strong edges, which belong to things and not to the brush. "Length" says little on smooth paintings such as Vermeer's.
+- **Prints.** Flat color with busy lines around it, as in Hokusai, switches on outlines and flat values. The test is the usual contrast between marks against that of the quietest quarter: 6 for Hokusai, 1.2-2.8 for ten paintings.
+- Strokes are drawn larger than in the paintings. Real ones are 2-8 px wide at a height of 800, too fine to be worth painting.
+- **Very dark paintings** hid most of a scene, such as Valley like Rembrandt's self-portrait (average lightness 0.24). A scene is now painted no darker than 0.36 on average. Its darks stay as deep as the painting's.
+- **Frames and margins** are left out. A frame shows as a straight edge along at least three sides, once brushwork is averaged away in a small copy. On twelve made-up photographs (six paintings, each in a gold frame and in a dark one hung slightly crooked) all sides were found, to within about 2% of the picture. So were the margins on two museum scans. None of the eleven paintings lost any of itself. A frame in a dark painting's own color cannot be seen on that side, so its width comes from the others.
+- The numbers that turn marks into settings were set by eye on eleven paintings from one museum. Real photographs of framed paintings, glare and pictures taken from an angle have not been tried.
+
+**Wet paint, tried and dropped.** The other two change the picture more, and it was the slowest style. The code is in commit c5be531. Each bristle started in the color it was set down in and left it behind along the way, mixed as pigments mix. About a quarter of the fine strokes went across edges, on top of the rest.
+
+- **Bristles alone hardly showed**, because strokes follow edges and so rarely cross one. The crossing strokes make the look.
+- Crossing strokes that end up under others leave loose flecks, so they go last. The broadest brush brings colors from too far away and has to stay out.
+- Mixing takes from the scene's picture, never from the last painting, so it does not turn to mud over time.
+- Three bands of light are enough for blue and yellow to give green. spectral.js was not needed.
+- The checked floor in Ballroom got messy.
+
+**A painting that paints itself** (`painter.progress`, 0 to 1). A charcoal sketch on toned canvas, broad blocks patch by patch, then finer brushes, and accents last. The order depends on the place in the world, so it holds while the camera and figures move. It also runs backwards.
+
+- It works from a finished picture alone as well, such as a shared window: sketch, blocks and detail come in the same order. So do the looks of Van Gogh and Hokusai. This was looked at in stills of Ballroom, not measured.
+
+`tools/capture.mjs`, Ballroom, 480 x 270, scene and camera moving:
+
+| | Bare canvas | Strokes | Layers | Follows | Slide | Usual slip |
+|---|---|---|---|---|---|---|
+| Dabs, for comparison | 0.3% | 101,000 | 18.1 | 0.50 | 0.08 | 1.6° |
+| Like Van Gogh's Wheat Field | 0.1% | 121,000 | 32.0 | 0.48 | 0.09 | 1.6° |
+| Like Hokusai's Great Wave | 0.5% | 121,000 | 16.6 | 0.36 | 0.00 | 1.6° |
+| Wet | 0.1% | 69,000 | 34.2 | 0.41 | 0.10 | 1.6° |
+
+- `follows` is measured on paint relief, which the Hokusai look does not have, so its score says little.
+- **Frame time**, M5 laptop at 1718 x 1222, one run, Ballroom: Wet 16.8 ms (59 fps), Swirl 15.8 (63), Contour 15.4 (65), Dabs 11.2 (90), and Dabs in the colors of a painting 11.7 (85). So Wet takes 6% longer than Swirl and just misses 60 fps. The colors cost 0.5 ms at most, which may be chance: Dabs took 12.6 ms when it ran again at the end, probably from heat, and the models, which ran just before that, took longer than in earlier runs too.
+- A whole look made from a painting, with its own stroke size and length, has not been timed on a real GPU yet. The speed test on the lab page now includes two, and a half-painted picture. On a CPU renderer, which only counts the arithmetic, "like Van Gogh" takes about as long as Swirl. The same test put Wet a fifth above Swirl, so it is only a rough guide.
+- Not timed on the RTX 4080.
+
 ## A real game
 
 29 December 2026. Jungle Trail (StarKnightt/jungle-trail, MIT, commit 89820b2), a first-person walk through 5 million triangles of plants, with wind, shadows, light shafts, water and a chain of effects, on three.js 0.170. It runs unchanged at `/jungle.html`: `game.render` is wrapped in `painterly.paint`, and nothing else is touched.

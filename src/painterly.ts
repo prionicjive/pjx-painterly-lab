@@ -13,14 +13,15 @@ import * as THREE from 'three';
 import { FrameReader } from './frame-reader.js';
 import { Painter, STYLES, type BrushStyle, type Frame, type PaintSettings, type StyleName } from './painter.js';
 import { AutoQuality, FIXED, firstLevel, LEVELS, type QualityName } from './quality.js';
+import type { Study } from './reference.js';
 import { Steps } from './steps.js';
 
 /** After painting from the picture alone, wait for this many frames with a scene before starting over with it. */
 const SURE = 10;
 
 export interface PainterlyOptions {
-  /** One of the ready-made styles, `Dabs` unless given, or your own. */
-  style?: StyleName | BrushStyle;
+  /** One of the ready-made styles, `Dabs` unless given, your own, or what `studyPainting` found, to paint like that painting. */
+  style?: StyleName | BrushStyle | Study;
   /** `auto`, the default, follows the frame rate. The others stay at one level. */
   quality?: QualityName;
   /** The most pixels to paint at full quality, 2.1 million unless given. A larger canvas gets a slightly softer painting. */
@@ -75,9 +76,22 @@ export class Painterly {
   }
 
   /** Change to another style. The strokes already there take it on, so call `repaint` for a clean start. */
-  setStyle(style: StyleName | BrushStyle): void {
-    Object.assign(this.painter.p, typeof style === 'string' ? STYLES[style] : style);
+  setStyle(style: StyleName | BrushStyle | Study): void {
+    const like = typeof style === 'object' && 'palette' in style ? style : null;
+    Object.assign(this.painter.p, like ? like.style : typeof style === 'string' ? STYLES[style] : style);
+    this.painter.palette = like && like.palette;
     this.auto.reset();
+  }
+
+  /**
+   * How far the painting has come, 1 unless set. 0 is a charcoal sketch on bare canvas. In between, broad brushes come before fine
+   * ones, patch by patch. Raise it a little on every frame, and the scene paints itself; lower it, and it comes undone.
+   */
+  get progress(): number {
+    return this.painter.progress;
+  }
+  set progress(to: number) {
+    this.painter.progress = Math.min(1, Math.max(0, to));
   }
 
   /** Start again from a blank canvas, for example after switching to another scene. */

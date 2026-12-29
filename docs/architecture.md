@@ -116,6 +116,12 @@ A `BrushStyle` sets the brush, and also what a painter would choose rather than 
 
 - **Weight on the subject** (`calm`, `streak`, `impasto`, `accent`): `mFlow` works out how quiet each place is, from its distance behind `mFocus` and how plain it is, and writes that to `z`. `want` asks for fewer strokes there, and `mLook` makes them broader and flatter. The post filter needs the old `z`, so `mFlow` runs again for it. A streak is a second colour (`vB.z`), mixed in by the blue channel of the brush texture. Accents are fine strokes that go into the first of the two outline ribbons, so they are drawn last. Which strokes are accents is worked out live, and at the threshold an accent looks like an ordinary stroke, so it does not pop. `impasto` is partly in the stroke (`thick`) and partly in `mFinish` (cast shadows).
 
+## Like a painting, and painting itself
+
+- **`painter.palette`**: `mTones` (3 x 1) keeps the average and spread of the picture's colors, and `followed` in `mLook` moves each stroke's color to the painting's. Ink is left alone, as it already comes from the painting, and so is `warm`.
+- **`study`** in `src/reference.ts` makes the palette and a `BrushStyle` from pixels, and `inside` finds the painting within a photograph. They need no browser. `studyPainting` in `src/paintings.ts` is the browser's side: it loads the picture, scales it and crops it.
+- **`painter.progress`**: `order` in `mUpdate` says when each place gets painted by each brush. A stroke that is not due yet lifts off, and none starts. `mUnder` draws the sketch. With a finished picture, places are those of the picture, not of the world.
+
 ## Constants that depend on each other
 
 - **Layer rows** are `this.rows`, passed to every shader that uses the GLSL `LAYER` snippet. Set them only through `resizePool`, which also sets the instance counts.

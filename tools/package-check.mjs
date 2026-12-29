@@ -22,7 +22,7 @@ const root = resolve(fileURLToPath(import.meta.url), '../..'),
 
 // Runs in the page, after `window.THREE` and `window.Painterly` are there.
 async function check() {
-  const { THREE, Painterly, Composer, RenderPass, ShaderPass, OutputPass } = window,
+  const { THREE, Painterly, studyPainting, Composer, RenderPass, ShaderPass, OutputPass } = window,
     problems = [],
     expect = (ok, what) => ok || problems.push(what);
 
@@ -265,6 +265,64 @@ async function check() {
   paint(painterly, 1);
   expect(!painterly.blind && gl.getError() === 0, 'going back to one scene failed');
 
+  // Like a painting: here a made-up one, in reds with a wooden frame around it. Strokes must take its colors, not the frame's.
+  const red = document.createElement('canvas'),
+    pen = red.getContext('2d');
+  [red.width, red.height] = [600, 420];
+  pen.fillStyle = '#17120c';
+  pen.fillRect(0, 0, 600, 420);
+  pen.fillStyle = 'hsl(8 75% 45%)';
+  pen.fillRect(60, 60, 480, 300);
+  for (let i = 0; i < 4000; i++) {
+    pen.fillStyle = `hsl(${(i * 7) % 20} 75% ${30 + ((i * 13) % 45)}%)`;
+    pen.fillRect(60 + ((i * 97) % 460), 60 + ((i * 61) % 295), 20, 5);
+  }
+  const file = URL.createObjectURL(await new Promise((done) => red.toBlob(done))),
+    like = JSON.parse(JSON.stringify(await studyPainting(file))); // as if it had been kept in a file
+  URL.revokeObjectURL(file);
+  expect(like.palette.range[0] > 0.3, 'the frame of a painting was taken for a part of it');
+  painterly.setStyle(like);
+  painterly.repaint();
+  paint(painterly, 15);
+  shots.like = renderer.domElement.toDataURL('image/png');
+  const reds = average();
+  numbers.like = reds.map(Math.round);
+  expect(reds[0] > reds[1] * 1.5 && reds[0] > reds[2] * 1.5, 'the scene was not painted in the colors of the painting');
+  painterly.setStyle('Dabs');
+  painterly.repaint();
+  paint(painterly, 15);
+  const plain = average();
+  expect(plain[2] > reds[2] * 1.2, 'the colors of a painting stayed after a change of style');
+
+  // Painting itself: a bare canvas, then paint, and back again.
+  const { ground } = painterly.settings,
+    canvasLeft = () => {
+      const { width: w, height: h } = renderer.domElement,
+        px = new Uint8Array(w * h * 4),
+        c = [ground >> 16, (ground >> 8) & 255, ground & 255];
+      let n = 0;
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      for (let i = 0; i < px.length; i += 4) if (c.every((v, k) => Math.abs(px[i + k] - v) < 32)) n++;
+      return n / (w * h);
+    };
+  painterly.progress = 0;
+  painterly.repaint();
+  paint(painterly, 10);
+  shots.sketch = renderer.domElement.toDataURL('image/png');
+  numbers.canvas = [canvasLeft()];
+  for (let i = 0; i <= 25; i++) {
+    painterly.progress = i / 20;
+    paint(painterly, 1);
+  }
+  numbers.canvas.push(canvasLeft());
+  expect(painterly.progress === 1, 'progress went past the end');
+  painterly.progress = 0;
+  paint(painterly, 20);
+  numbers.canvas.push(canvasLeft());
+  expect(numbers.canvas[0] > 0.7 && numbers.canvas[1] < 0.3 && numbers.canvas[2] > 0.7, 'the scene did not paint itself and come undone');
+  painterly.progress = 1;
+  expect(state() === before && gl.getError() === 0, 'the new looks changed the renderer, camera or scene');
+
   // A lost context comes back empty.
   paint(painterly, 15);
   const kept = average();
@@ -298,8 +356,10 @@ async function check() {
   once.dispose();
   numbers.gpu = [count()];
   for (const quality of ['full', 'low']) {
-    painterly = new Painterly(other, { quality });
+    painterly = new Painterly(other, { quality, style: like });
+    painterly.progress = 0.5;
     paint(painterly, 3);
+    painterly.progress = 1;
     painterly.settings.size = 0.6;
     other.setSize(220, 150);
     paint(painterly, 3);
@@ -380,12 +440,12 @@ try {
     writeFileSync(join(app, 'check.html'), '<!doctype html><script type="module" src="./check.js"></script>');
     writeFileSync(
       join(app, 'check.js'),
-      `import * as THREE from 'three'; import { Painterly } from 'pjx-painterly';
+      `import * as THREE from 'three'; import { Painterly, studyPainting } from 'pjx-painterly';
 import { EffectComposer as Composer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-Object.assign(window, { THREE, Painterly, Composer, RenderPass, ShaderPass, OutputPass });`,
+Object.assign(window, { THREE, Painterly, studyPainting, Composer, RenderPass, ShaderPass, OutputPass });`,
     );
   }
   await Promise.all(versions.map(tryOut));

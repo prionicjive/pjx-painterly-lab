@@ -65,6 +65,21 @@
           <div class="pick" id="style"></div>
         </fieldset>
         <fieldset>
+          <legend>Paint it like a painting</legend>
+          <div class="pick" id="like"></div>
+          <div class="pick" style="margin-top: 6px">
+            <label class="file" style="grid-column: 1/-1" title="Open a picture of a painting"
+              >Use your own<input type="file" id="likeFile" accept="image/*" aria-label="Open a picture of a painting"
+            /></label>
+          </div>
+          <p class="note" id="likeNote" role="status"></p>
+        </fieldset>
+        <fieldset>
+          <legend>A painting that paints itself</legend>
+          <div class="pick"><button id="itself">Watch it paint</button><button id="undo">Undo it</button></div>
+          <label class="s">Progress<input type="range" id="progress" min="0" max="1" step=".001" value="1" /></label>
+        </fieldset>
+        <fieldset>
           <legend>Paint</legend>
           <div id="sliders"></div>
         </fieldset>

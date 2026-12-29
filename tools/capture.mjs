@@ -7,6 +7,7 @@
 //   node tools/capture.mjs --scenes portrait,knight,flowers,chess,tokyo,lantern --out shots/models
 //   node tools/capture.mjs --set variety=0 --out shots/alike
 //   node tools/capture.mjs --scenes dancers --size 0.6 --style Knife --width 1280 --height 720
+//   node tools/capture.mjs --like wheat --out shots/wheat    (a painting in public/paintings)
 //   node tools/capture.mjs --given picture --out shots/picture
 //   node tools/capture.mjs --quality 1 --out shots/low        (5 = full, the default, 1 = lowest)
 //
@@ -40,6 +41,7 @@ const { values: arg } = parseArgs({
     scenes: { type: 'string', default: 'tabletop,valley,dancers' },
     style: { type: 'string', default: 'Dabs' },
     size: { type: 'string' },
+    like: { type: 'string', default: '' },
     set: { type: 'string', default: '' },
     view: { type: 'string', default: 'strokes' },
     given: { type: 'string', default: 'scene' },
@@ -72,6 +74,7 @@ async function capture(scene) {
     return await page.evaluate(measure, {
       scene,
       style: arg.style,
+      like: arg.like,
       set: Object.fromEntries(arg.set.split(',').filter(Boolean).map((x) => [x.split('=')[0], +x.split('=')[1]])),
       size: arg.size ? +arg.size : null,
       view: arg.view,
@@ -94,7 +97,7 @@ async function captureAndSave(scene) {
 }
 
 // Runs in the page.
-async function measure({ scene, style, size, set, view, given, effects, quality, width, height }) {
+async function measure({ scene, style, like, size, set, view, given, effects, quality, width, height }) {
   const { lab } = window,
     { renderer, painter, camera, ctl, st, THREE } = lab,
     ids = painter.surfaces?.ids ?? painter.ids; // an older checkout keeps them in the painter itself
@@ -106,6 +109,7 @@ async function measure({ scene, style, size, set, view, given, effects, quality,
   // An older checkout has no ready-made models.
   if (lab.pickModel && document.getElementById('model-' + scene)) await lab.pickModel(scene);
   else lab.pickScene(scene);
+  if (like) await lab.pickPainting(like);
   if (size) painter.p.size = size;
   Object.assign(painter.p, set);
   renderer.setSize(width, height, false);
