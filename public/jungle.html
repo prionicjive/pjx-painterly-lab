@@ -44,7 +44,10 @@
         position: fixed;
         left: 12px;
         top: 12px;
-        width: 250px;
+        box-sizing: border-box;
+        width: 280px;
+        max-height: calc(100vh - 24px);
+        overflow-y: auto;
         padding: 12px 14px;
         border-radius: 10px;
         background: #0b100cdd;
@@ -86,6 +89,7 @@
       <label><input type="checkbox" id="body" /> Leave my hands and legs unpainted</label>
       <p>H hides this panel.</p>
       <button id="time">Test the speed here</button>
+      <button id="copy" hidden>Copy results</button>
       <p id="out" role="status"></p>
       <p>
         <a href="https://github.com/StarKnightt/jungle-trail">Jungle Trail</a> is by Prasenjit (StarKnightt), under the MIT license.
@@ -93,6 +97,7 @@
       </p>
     </div>
     <script type="module">
+      import { Vector4 } from 'three';
       import { Painterly, STYLES } from './lib/index.js';
 
       const $ = (id) => document.getElementById(id),
@@ -126,41 +131,118 @@
         });
         for (const x of $('panel').querySelectorAll('input,select')) x.addEventListener('change', () => x.blur()); // or keys would change it
 
-        // Frames drawn one after the other, each batch timed until the GPU is done.
+        // The same frame over and over, each batch timed until the GPU is done. To find what each part of painting costs, frames
+        // also stop short, each time one part later; a part costs what a frame gains when it joins. GPU timer queries would be
+        // simpler, but Apple's GPUs answer them wrongly.
+        const { painter } = painterly,
+          STOP = Symbol('stop'),
+          until = (last) => () => {
+            const { renderer } = game,
+              view = renderer.getViewport(new Vector4()),
+              cut = renderer.getScissorTest(),
+              auto = renderer.autoClear;
+            if (last === 'watch') painter.look = () => null;
+            if (last === 'watch' || last === 'look')
+              painterly.copy = () => {
+                throw STOP;
+              };
+            else
+              painter.timer = {
+                mark(name) {
+                  if (name === last) throw STOP;
+                },
+                stop() {},
+              };
+            try {
+              painterly.paint(draw, 1 / 60);
+            } catch (e) {
+              if (e !== STOP) throw e;
+            } finally {
+              delete painter.look; // the class has its own
+              delete painterly.copy;
+              painter.timer = painter.page = null;
+              renderer.setRenderTarget(null);
+              renderer.setViewport(view);
+              renderer.setScissorTest(cut);
+              renderer.autoClear = auto;
+            }
+          },
+          PARTS = [
+            ['Watch the game draw, without plants out of view', until('watch')],
+            ['Read surfaces', until('look')],
+            ["Copy the game's picture", until('Flow')],
+            ['Flow', until('Update strokes')],
+            ['Update strokes', until('Draw strokes')],
+            ['Draw strokes', until('Finish')],
+            ['Finish', () => painterly.paint(draw, 1 / 60)],
+          ];
         $('time').onclick = async () => {
           const { renderer } = game,
             gl = renderer.getContext(),
             { width, height } = renderer.domElement,
-            batch = Number(new URLSearchParams(location.search).get('frames')) || 60,
+            batch = Number(new URLSearchParams(location.search).get('frames')) || 40,
             { quality } = painterly,
+            done = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)),
             time = async (what) => {
-              for (let i = 0; i < batch / 4; i++) what();
+              for (let i = 0; i < batch / 5; i++) what();
               await new Promise((r) => setTimeout(r, 50));
-              const done = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
               done();
               const from = performance.now();
               for (let i = 0; i < batch; i++) what();
               done();
               return (performance.now() - from) / batch;
             },
-            line = (name, ms) => `${name}: ${ms.toFixed(1)} ms (${Math.round(1000 / ms)} fps)`;
+            // Only the page's own JavaScript, with the GPU idle at the start of each frame.
+            script = (what) => {
+              let sum = 0;
+              for (let i = 0; i < batch / 2; i++) {
+                done();
+                const from = performance.now();
+                what();
+                sum += performance.now() - from;
+              }
+              done();
+              return sum / Math.ceil(batch / 2);
+            },
+            settle = () => {
+              for (let i = 0; i < 24; i++) painterly.paint(draw, 0.05);
+            },
+            middle = (list) => list.sort((a, b) => a - b)[list.length >> 1],
+            line = (name, ms) => `${name}: ${ms.toFixed(1)} ms (${Math.round(1000 / ms)} fps)`,
+            steps = [draw, ...PARTS.map(([, what]) => what)],
+            runs = steps.map(() => []);
           $('time').disabled = true;
-          $('out').textContent = 'Testing. It takes a few seconds.';
+          $('copy').hidden = true;
           game.setPaused(true);
           try {
-            await new Promise((r) => setTimeout(r, 100));
             painterly.quality = 'full';
-            const plain = await time(draw),
-              // Also with every plant drawn, in view or not, as it was before.
-              crowds = painterly.painter.surfaces.crowds;
-            crowds.on = false;
-            const whole = await time(() => painterly.paint(draw, 1 / 60));
-            crowds.on = true;
-            const full = await time(() => painterly.paint(draw, 1 / 60));
+            settle();
+            // Back and forth, so that a machine that warms up does not blame the last part.
+            for (let round = 0; round < 3; round++) {
+              $('out').textContent = `Testing, ${round + 1} of 3. It takes about half a minute.`;
+              const order = steps.map((_, i) => i);
+              if (round % 2) order.reverse();
+              for (const i of order) runs[i].push(await time(steps[i]));
+            }
+            const ms = runs.map(middle),
+              paint = PARTS.at(-1)[1],
+              js = [script(draw), script(paint)],
+              painted = `${painter.w} x ${painter.h}`;
             painterly.quality = 'low';
-            for (let i = 0; i < 24; i++) painterly.paint(draw, 0.05); // let it settle
-            const low = await time(() => painterly.paint(draw, 1 / 60));
-            $('out').textContent = [`${width} x ${height}, game quality ${game.tier}`, line('Game alone', plain), line('Painted, with plants out of view', whole), line('Painted', full), line('Painted, lowest quality', low)].join('\n');
+            settle();
+            const low = await time(paint),
+              info = gl.getExtension('WEBGL_debug_renderer_info');
+            $('out').textContent = [
+              `Size ${width} x ${height}, painted at ${painted}, game quality ${game.tier}`,
+              info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'GPU not named',
+              line('Game alone', ms[0]),
+              line('Painted', ms.at(-1)),
+              line('Painted, lowest quality', low),
+              `JavaScript alone: game ${js[0].toFixed(1)} ms, painted ${js[1].toFixed(1)} ms`,
+              'What each part of painting adds, in ms:',
+              ...PARTS.map(([name], i) => `${name}: ${(ms[i + 1] - ms[i]).toFixed(1)}`),
+            ].join('\n');
+            $('copy').hidden = false;
           } catch (e) {
             fail(e);
           } finally {
@@ -168,6 +250,16 @@
             game.setPaused(false);
             $('time').disabled = false;
           }
+        };
+        $('copy').onclick = async () => {
+          try {
+            await navigator.clipboard.writeText($('out').textContent);
+            $('copy').textContent = 'Copied';
+          } catch {
+            getSelection().selectAllChildren($('out'));
+            $('copy').textContent = 'Selected: copy it now';
+          }
+          setTimeout(() => ($('copy').textContent = 'Copy results'), 2000);
         };
       }
     </script>
