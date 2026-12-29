@@ -176,6 +176,10 @@ With effects, the finished picture is no longer what one `renderer.render` call 
 
 If no scene is left, or it went into a texture that was then shown smaller than the canvas, `FrameReader` paints from the picture alone. The two ways keep strokes in different spaces, so a change between them starts from a blank canvas. To avoid flicker it goes back only after 10 frames with a scene.
 
+## Leaving things unpainted
+
+`Painterly.sharp` picks objects to leave as the page drew them. `Surfaces` adds `SHARP` (131071) to their ids; all others stay below it, and the sum still leaves room for the fraction that `mNear` adds. `mFlow` asks for no strokes there, and `mFinish` shows the picture where the id says so, blended over the nearest four pixels because the surface pass has no smoothing. `Painterly.paint` takes that from the page's own canvas at full size, so text stays crisp at any quality; `render` takes it from `ldr`. Only things that leave a surface can stay sharp, so not glass, lines or glows.
+
 ## Measuring
 
 - `painter.timer` accepts a `GpuTimer` (`src/gpu-timer.ts`) and marks the parts of each frame. The speed test (`src/speed-test.ts`) is behind "Test the speed on this machine" on the lab page. Its frame times come from waiting for the GPU after each batch of frames, and it repeats one scene with single changes to show what costs the most. `src/speed-report.ts` shows the results in the panel and copies them as Markdown.

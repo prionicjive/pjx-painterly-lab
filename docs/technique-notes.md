@@ -960,6 +960,35 @@ Frame time on the M5 laptop at 1718 x 1222, one run each. "Before" is the run in
 - A whole look made from a painting, with its own stroke size and length, has not been timed on a real GPU yet. The speed test on the lab page now includes two, and a half-painted picture. On a CPU renderer, which only counts the arithmetic, "like Van Gogh" takes about as long as Swirl. The same test put Wet a fifth above Swirl, so it is only a rough guide.
 - Not timed on the RTX 4080.
 
+## A real game
+
+29 December 2026. Jungle Trail (StarKnightt/jungle-trail, MIT, commit 89820b2), a first-person walk through 5 million triangles of plants, with wind, shadows, light shafts, water and a chain of effects, on three.js 0.170. It runs unchanged on a page that is not on the live site yet, because it is too slow: `game.render` is wrapped in `painterly.paint`, and nothing else is touched.
+
+- **What already worked.** The scene is found behind the effects, and strokes ride on leaves that the game's own shader bends. 0.0-0.5% bare canvas at four places at 640 x 360, walking and looking down (Dabs, 30 steps a second), and 90-95% of strokes live on for 1/6 s while walking or jogging.
+- **What broke: gray things.** Stone and falling water came out speckled orange and blue. Each stroke's shift of hue was the same size on any color, and it swamps a muted one. It is now down to 30% of that on gray, and full on strong colors. This is for all scenes: Ballroom looks the same, and pale skin in Portrait slightly calmer. Coverage, layers and slide in both stay within 0.03, and `follows` in Portrait went from 0.52 to 0.50.
+- **What was missing.** A game needs its hands, pickups and signs readable. `sharp` leaves chosen objects unpainted.
+- three.js 0.170 passes `tools/package-check.mjs`, so the package now accepts it.
+
+What stays weak:
+
+- **Falling water does not carry its strokes.** The water is a still sheet with a moving picture, so paint stays put and changes color, and the strands blur together.
+- **Fast legs seen from above** leave thin arcs of bare canvas for a few frames.
+- Things that stay sharp get a hard edge where the game blurs what is near.
+- **Speed**, below. The surface pass draws the game's plants once more, and their own shaders twice for each corner, because the wind moves them. On a CPU renderer that pass is about a fifth of the time of a painted frame.
+- A capture that stops within 2.5 s of a repaint shows bare canvas around near leaves that the live page would have filled.
+
+Frame time from a button on that page, one run, at 654 x 952 with the game at its "high" quality. Probably the M5 laptop: the result does not name the machine.
+
+| Whole frame | ms (frames a second) | Added by painting |
+|---|---|---|
+| Game alone | 23.4 (43) | |
+| Painted, full quality | 35.9 (28) | 12.5 ms |
+| Painted, lowest quality | 29.4 (34) | 6.0 ms |
+
+- The game alone misses 60 fps there, so no change to the painter can reach it at that setting.
+- The lowest level paints a quarter of the pixels with fewer than half of the strokes, yet still adds 6.0 ms. So much of the cost follows neither. The second drawing of the plants is the likely cause, but the passes were not timed one by one.
+- The button pauses the game, so its own automatic quality, which steps down when frames are slow, does not act during the test.
+
 ## Ideas, not yet tried
 
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.

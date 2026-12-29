@@ -34,7 +34,7 @@ npm run check    # what to run before pushing
 
 ## Using it in another project
 
-It is not on npm. Install it from GitHub, next to three.js 0.180 or newer (tried with 0.180, 0.184 and 0.188):
+It is not on npm. Install it from GitHub, next to three.js 0.170 or newer (tried with 0.170, 0.180, 0.184 and 0.188):
 
 ```
 npm install three github:prionicjive/pjx-painterly-lab
@@ -78,7 +78,7 @@ That is all it needs. It follows the canvas size, pixel ratio, tone mapping and 
 
 | | |
 |---|---|
-| `new Painterly(renderer, options)` | `style`: a name, your own `BrushStyle`, or a studied painting (`Dabs`). `quality`: `auto`, `full`, `medium` or `low` (`auto`). `maxPixels`: the most to paint at full quality (2.1 million). Throws if the device cannot do it |
+| `new Painterly(renderer, options)` | `style`: a name, your own `BrushStyle`, or a studied painting (`Dabs`). `quality`: `auto`, `full`, `medium` or `low` (`auto`). `maxPixels`: the most to paint at full quality (2.1 million). `sharp`: see below. Throws if the device cannot do it |
 | `render(scene, camera, seconds?)` | Paints one frame, on the canvas or into the current render target. Give `seconds` only to step at a fixed rate |
 | `paint(draw, seconds?)` | Runs `draw`, which draws one frame on the canvas in as many steps as it likes, and paints over the result. It finds the scene behind it by itself |
 | `setStyle(style)` | Dabs, Swirl, Knife, Dry, Sunlit, Blocks, Contour, Lamplit, your own, or what `studyPainting` found. `STYLES` has the settings of the ready-made ones, to start from |
@@ -86,6 +86,7 @@ That is all it needs. It follows the canvas size, pixel ratio, tone mapping and 
 | `progress` | How far the painting has come, 0 to 1. Lower it and the painting comes undone. 1 unless set |
 | `settings` | Every brush, color and canvas setting, live: `painterly.settings.size = 0.6` |
 | `quality` | Can be changed at any time |
+| `sharp` | A test for things to leave unpainted, such as `(o) => o.name === 'hands'`. It gets every object, and all that is in one it picks stays sharp too. `null` paints everything |
 | `repaint()` | Starts from a blank canvas. Use it after switching scenes |
 | `dispose()` | Frees everything it holds on the GPU. Your renderer and scene stay as they are |
 
@@ -93,7 +94,7 @@ Things to know:
 
 - Call it on every frame, even when nothing moves, because the canvas takes about 2 seconds to fill.
 - To stop painting for a while, just call `renderer.render` again.
-- With `paint`, everything drawn inside becomes paint. Draw labels and buttons after it to keep them sharp.
+- With `paint`, everything drawn inside becomes paint. Draw labels and buttons after it to keep them sharp, and use `sharp` for things inside the scene.
 - `paint` works on the canvas only, not in a render target, and not for pages that count on what the canvas held before.
 - Each painter remembers one view. For two views at once, make two.
 - Into a render target it writes finished display colors, so any later effects should not tone map or convert them again.

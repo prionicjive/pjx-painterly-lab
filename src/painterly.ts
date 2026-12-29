@@ -26,6 +26,9 @@ export interface PainterlyOptions {
   quality?: QualityName;
   /** The most pixels to paint at full quality, 2.1 million unless given. A larger canvas gets a slightly softer painting. */
   maxPixels?: number;
+  /** Return true for objects to leave as your scene shows them, such as a player's hands or things to pick up. All that is in them
+   *  is left too. It is asked about every object in every frame, so keep it quick. */
+  sharp?: (object: THREE.Object3D) => boolean;
 }
 
 export class Painterly {
@@ -48,11 +51,12 @@ export class Painterly {
   /** Throws if the device cannot render to float textures. Then go on using `renderer.render`. */
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
-    { style = 'Dabs', quality = 'auto', maxPixels = 2.1e6 }: PainterlyOptions = {},
+    { style = 'Dabs', quality = 'auto', maxPixels = 2.1e6, sharp }: PainterlyOptions = {},
   ) {
     this.painter = new Painter(renderer);
     this.painter.followTone = true;
     this.painter.maxPixels = maxPixels;
+    this.painter.sharp = sharp ?? null;
     this.quality = quality;
     this.setStyle(style);
     document.addEventListener('visibilitychange', this.shown);
@@ -61,6 +65,14 @@ export class Painterly {
   /** Brush, color and canvas settings. Change them at any time. */
   get settings(): PaintSettings {
     return this.painter.p;
+  }
+
+  /** Which objects to leave unpainted, or null to paint all. Change it at any time. */
+  get sharp(): ((object: THREE.Object3D) => boolean) | null {
+    return this.painter.sharp;
+  }
+  set sharp(test: ((object: THREE.Object3D) => boolean) | null) {
+    this.painter.sharp = test;
   }
 
   /** Change to another style. The strokes already there take it on, so call `repaint` for a clean start. */

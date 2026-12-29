@@ -32,7 +32,7 @@ const { values: arg } = parseArgs({
         'webgl_animation_keyframes,webgl_animation_skinning_morph,webgl_batch_lod_bvh,webgl_buffergeometry,' +
         'webgl_camera,webgl_clipping,webgl_geometry_terrain,webgl_instancing_dynamic,webgl_lights_hemisphere,' +
         'webgl_materials_displacementmap,webgl_morphtargets_horse,webgl_points_waves,webgl_shaders_ocean,' +
-        'webgl_shadowmap,webgl_sprites,webgl_water,webgl_buffergeometry_instancing,webgl_gpgpu_birds_gltf,' +
+        'webgl_shadowmap,webgl_sprites,webgl_buffergeometry_instancing,webgl_gpgpu_birds_gltf,' +
         // These draw in several steps.
         'webgl_postprocessing,webgl_postprocessing_unreal_bloom_selective,webgl_postprocessing_dof,' +
         'webgl_postprocessing_outline,webgl_postprocessing_gtao,webgl_postprocessing_masking,webgl_multiple_views',
