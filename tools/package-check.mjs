@@ -330,6 +330,13 @@ async function check() {
     swaying = material(0xc2452d);
   swaying.onBeforeCompile = waves.onBeforeCompile;
   crowd.add(new THREE.HemisphereLight(0xbfd8ff, 0x80603c, 3));
+  // Every copy casts a shadow, which once made three.js skip the buffer that holds the copies in view.
+  const lamp = new THREE.DirectionalLight(0xffffff, 2),
+    shadows = renderer.shadowMap.enabled;
+  lamp.position.set(3, 8, 2);
+  lamp.castShadow = renderer.shadowMap.enabled = true;
+  Object.assign(lamp.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10 });
+  crowd.add(lamp);
   const rings = [material(0x7d8f4e), swaying].map((m, k) => {
     const ring = new THREE.InstancedMesh(knot, m, 60);
     for (let i = 0; i < 60; i++) {
@@ -337,6 +344,7 @@ async function check() {
       ring.setMatrixAt(i, new THREE.Matrix4().makeRotationY(i).setPosition((4 + k * 3) * Math.sin(a), Math.sin(i * 2), (4 + k * 3) * Math.cos(a)));
       if (!k) ring.setColorAt(i, new THREE.Color().setHSL(i / 60, 0.7, 0.5));
     }
+    ring.castShadow = true;
     crowd.add(ring);
     return ring;
   });
@@ -373,6 +381,8 @@ async function check() {
   expect(sparing.paintings.every((p, i) => alike(p, whole.paintings[i])), 'leaving out copies changed the painting');
   expect(rings.every((r) => r.count === 60 && r.instanceMatrix.isInstancedBufferAttribute && !Object.hasOwn(r, 'onBeforeRender')), 'a crowd was changed');
   for (const r of rings) r.frustumCulled = true;
+  lamp.dispose();
+  renderer.shadowMap.enabled = shadows;
   expect(gl.getError() === 0, 'drawing a crowd made WebGL report an error');
 
   // A lost context comes back empty.

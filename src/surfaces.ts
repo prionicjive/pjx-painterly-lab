@@ -983,6 +983,7 @@ export class Surfaces {
     };
     walk(scene, false);
     this.crowds.send();
+    this.crowds.meet();
 
     const bg = scene.background,
       sh = r.shadowMap.autoUpdate,

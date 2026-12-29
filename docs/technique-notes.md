@@ -1025,7 +1025,7 @@ Jungle Trail, 480 x 270, Dabs, usual frames. "Time" is on a CPU renderer, where 
 - **Looked at and dropped:** leaving out plants hidden behind others. That would be 5-16% of what is left, and it needs depths from an earlier frame, so plants would come out late from behind a tree.
 - Sorting out the copies takes the processor about 0.3 ms a frame on the cloud machine, and all that comes with it about 5% of a frame's work there.
 
-Frame time from the button on `/jungle.html`, which now times both ways in one run. Game quality "high", one run, pasted as 654 x 952, probably with its leading 1 lost. Probably the M5 laptop: the result does not name the machine.
+Frame time from the button on `/jungle.html`, which timed both ways in one run. Game quality "high", one run, pasted as 654 x 952, probably with its leading 1 lost. Probably the M5 laptop: the result does not name the machine.
 
 | Whole frame | ms (frames a second) | Added by painting |
 |---|---|---|
@@ -1035,7 +1035,8 @@ Frame time from the button on `/jungle.html`, which now times both ways in one r
 | Painted, lowest quality, only copies in view | 20.4 (49) | 4.6 |
 
 - It saves 1.1 ms, or 4% of the frame. With one run, part of that may be chance.
-- **So drawing the plants again is not the main cost**, as "A real game" guessed. About 40% fewer triangles of plants in two drawings gave only this much. Where the other 9.2 ms go has not been split up on a real GPU.
+- **So drawing the plants again is not the main cost**, as "A real game" guessed. About 40% fewer triangles of plants in two drawings gave only this much. Where the other 9.2 ms go has not been split up on a real GPU. The button on `/jungle.html` now does that; its results are not in yet. It draws frames that stop short, each time one part later, and takes the difference, because GPU timer queries are wrong on Apple's GPUs.
+- **A bug, fixed the same day.** Where every crowd in a scene cast a shadow, three.js never registered the buffer with the copies in view, and drew the copies flat at the origin. The page's picture could turn black. three.js updates a mesh once in each of its frames, and the shadow map had used that up. Jungle Trail was spared, because about 100 of its 220 crowds in view cast no shadow (checked at its low and high quality). `tools/package-check.mjs` now has shadows on its copies.
 
 ## Ideas, not yet tried
 

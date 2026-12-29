@@ -67,10 +67,13 @@ export class Crowds {
   /** Triangles left out since this was last set to 0. */
   spared = 0;
   private readonly gl: WebGL2RenderingContext;
+  private readonly info: THREE.WebGLInfo;
   private readonly canvas: EventTarget;
   private shared: Shared | null = null;
   /** three.js has seen the buffer in this context, so it can be put in place in the middle of a draw. */
   private seen = false;
+  /** The surface pass has put a part of the buffer in place. */
+  private placed = false;
   private data = new Float32Array(EACH * 1024);
   /** Numbers in `data`, and how many of them are on the GPU. */
   private top = 0;
@@ -86,12 +89,13 @@ export class Crowds {
 
   constructor(r: THREE.WebGLRenderer) {
     this.gl = r.getContext() as WebGL2RenderingContext;
+    this.info = r.info;
     this.canvas = r.domElement;
     this.canvas.addEventListener('webglcontextlost', this.lost);
   }
   private readonly lost = (): void => {
     this.shared = null;
-    this.seen = false;
+    this.seen = this.placed = false;
     this.room = this.sent = 0;
     this.view++;
   };
@@ -235,6 +239,16 @@ export class Crowds {
     });
   }
 
+  /**
+   * The surface pass is about to draw what it has `put` in place. three.js skips an attribute that it has not seen before, and then
+   * draws every copy flat at the origin. It looks at a mesh only once in each of its own frames, and the page's shadows may have used
+   * that up, so the first time a new one is begun.
+   */
+  meet(): void {
+    if (this.seen || !this.placed) return;
+    this.info.render.frame++;
+    this.seen = true;
+  }
   /** Bring what `pick` has collected to the GPU. */
   send(): void {
     const { gl, data, top, sent } = this;
@@ -251,12 +265,12 @@ export class Crowds {
   }
 
   /** Draw only this part of a mesh until the function that comes back is called. */
-  put(o: THREE.InstancedMesh, part: Part, seen = false): () => void {
+  put(o: THREE.InstancedMesh, part: Part, surfaces = false): () => void {
     const { instanceMatrix, instanceColor, count } = o;
     o.instanceMatrix = part.matrix;
     o.instanceColor = part.color;
     o.count = part.count;
-    if (seen && part.count) this.seen = true;
+    this.placed ||= surfaces;
     return () => {
       o.instanceMatrix = instanceMatrix;
       o.instanceColor = instanceColor;
