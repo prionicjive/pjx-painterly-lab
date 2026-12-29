@@ -13,6 +13,8 @@ interface Previous {
   /** Strengths of the shape keys, and of the shape they start from. */
   morph: number[] | null;
   base: number;
+  /** The frame that all this is from. */
+  frame: number;
 }
 /** A copy of some numbers as they were in the last frame, kept only once they have changed. */
 interface Kept {
@@ -372,6 +374,8 @@ function borrow(
   const rename = (s: string) => s.replace(MAIN, 'void paint_theirs()'),
     viewed = !raw && /\bvNormal\b/.test(vertex) && /\bnormalMatrix\b/.test(vertex) && !/#define FLAT_SHADED/.test(vertex),
     standard = viewed && /\btransformedNormal\b/.test(vertex) && /\bnormal\s*=\s*normalize\(\s*vNormal\s*\)/.test(lit);
+  // three.js's own normals, turned by the shader, are better than the shape's.
+  const shaped = !raw && !standard;
   const again = known ? rewind(clean(vertex), known, raw) : { vertex: clean(vertex), names: [] };
   return {
     names: again.names,
@@ -381,7 +385,7 @@ out highp vec3 paint_W,paint_D;
 #ifdef PAINT_POINTS
 flat out highp vec2 paint_zw;
 #endif
-${raw ? '' : (known ? '' : SHAPE) + 'out highp vec3 paint_N;'}
+${raw || known ? '' : SHAPE}${shaped ? 'out highp vec3 paint_N;' : ''}
 void main(){
 ${known ? ' highp vec4 was=vec4(0.);if(paint_twice){paint_then=true;paint_theirs();was=gl_Position;paint_then=false;}' : ''}
  paint_theirs();
@@ -389,15 +393,15 @@ ${known ? ' highp vec4 was=vec4(0.);if(paint_twice){paint_then=true;paint_theirs
  paint_W=paint_eye+(paint_back*gl_Position).xyz;
 ${known ? ' paint_D=paint_twice?(paint_back*(gl_Position-was)).xyz:vec3(0.);' : ' paint_D=(paint_since*vec4(paint_W,1.)).xyz;'}
 ${
-  raw
-    ? ''
-    : ` highp mat3 turned=mat3(modelMatrix);
+  shaped
+    ? ` highp mat3 turned=mat3(modelMatrix);
 #ifdef USE_INSTANCING
  turned*=mat3(instanceMatrix);
 #endif
- paint_N=transpose(inverse(turned))*normal;
-${known ? '' : ' if(paint_shaped)paint_D+=mat3(modelMatrix)*(position-paint_corner());'}`
+ paint_N=transpose(inverse(turned))*normal;`
+    : ''
 }
+${raw || known ? '' : ' if(paint_shaped)paint_D+=mat3(modelMatrix)*(position-paint_corner());'}
 #ifdef PAINT_POINTS
  paint_zw=gl_Position.zw;if(gl_PointSize<PAINT_POINTS)gl_Position=vec4(9.,9.,9.,1.);
 #endif
@@ -408,7 +412,7 @@ in highp vec3 paint_D;flat in highp vec2 paint_zw;uniform highp mat4 paint_back;
 #else
 in highp vec3 paint_W,paint_D;
 #endif
-uniform highp vec3 paint_eye,paint_ahead;uniform highp float paint_id,paint_cut;uniform bool paint_card;${raw ? '' : 'in highp vec3 paint_N;'}
+uniform highp vec3 paint_eye,paint_ahead;uniform highp float paint_id,paint_cut;uniform bool paint_card;${shaped ? 'in highp vec3 paint_N;' : ''}
 layout(location=0) out highp vec4 paint_0;layout(location=1) out highp vec4 paint_1;layout(location=2) out highp vec4 paint_2;
 void main(){
 #ifdef PAINT_POINTS
@@ -419,7 +423,7 @@ void main(){
  paint_theirs();
 ${color ? ` if(paint_cut>0.&&${color}.a<paint_cut)discard;` : ''}
  highp vec3 toward=dot(paint_ahead,paint_ahead)>0.?-paint_ahead:paint_eye-paint_W,n=normalize((paint_card?toward:g/max(length(g),1e-30))+1e-9);
-${raw ? '' : ` // The shape's own normals are smoother than its triangles, but hold only where the shader has not bent it much.
+${!shaped ? '' : ` // The shape's own normals are smoother than its triangles, but hold only where the shader has not bent it much.
  if(!paint_card&&length(paint_N)>0.&&abs(dot(normalize(paint_N),n))>.8)n=normalize(paint_N);`}
 ${standard ? ' if(!paint_card)n=normalize((vec4(vNormal,0.)*viewMatrix).xyz+1e-9);' : ''}
  if(dot(n,toward)<0.)n=-n;
@@ -472,6 +476,10 @@ export class Surfaces {
   private readonly once = new WeakSet<Program>();
   /** Whether a borrowed shader's values differ from the last frame's. */
   private readonly changed = new WeakMap<THREE.Material, boolean>();
+  /** Counts the frames. What was out of view in the last one has no past: what is known of it is from longer ago. */
+  private frame = 0;
+  /** The frame in which a borrowed shader was last used. */
+  private readonly used = new WeakMap<THREE.Material, number>();
   private readonly shared = {
     paint_eye: { value: new THREE.Vector3() },
     paint_ahead: { value: new THREE.Vector3() },
@@ -562,7 +570,8 @@ export class Surfaces {
     }
     return null;
   }
-  private bones(sk: THREE.Skeleton, after: (() => void)[], done: Set<object>): THREE.DataTexture {
+  private bones(sk: THREE.Skeleton, after: (() => void)[], done: Set<object>, stale: boolean): THREE.DataTexture {
+    if (stale) sk.update(); // or its bones may still be where they were when it was last in view
     const live = sk.boneTexture ?? sk.computeBoneTexture().boneTexture!;
     let k = this.kept.get(sk);
     if (!k?.copy || k.copy.image.data!.length !== sk.boneMatrices.length) {
@@ -577,6 +586,10 @@ export class Surfaces {
     const { copy } = k;
     if (!done.has(sk)) {
       done.add(sk);
+      if (stale) {
+        (copy!.image.data as Float32Array).set(sk.boneMatrices);
+        copy!.needsUpdate = true;
+      }
       after.push(() => {
         (copy!.image.data as Float32Array).set(sk.boneMatrices);
         copy!.needsUpdate = true;
@@ -708,6 +721,8 @@ export class Surfaces {
   /** Did any of its values change since the last frame? Then its shader has to run twice. */
   private compare(mat: THREE.RawShaderMaterial, pairs: Pair[], after: (() => void)[]): void {
     let changed = false;
+    if ((this.used.get(mat) ?? 0) < this.frame - 1) for (const { now, was } of pairs) was.value = copyOf(now.value);
+    this.used.set(mat, this.frame);
     for (const { now, was } of pairs) {
       const picture = now.value instanceof THREE.Texture;
       // Pictures that the page draws, such as the places of a flock, take turns. The last one still holds the last frame.
@@ -738,6 +753,7 @@ export class Surfaces {
       looks = new Map<THREE.Material, Look>(),
       clears: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [],
       over = scene.overrideMaterial,
+      moves = scene.matrixWorldAutoUpdate,
       stencil = r.getContextAttributes()?.stencil;
     let last: THREE.Material | null = null;
     /** three.js sends a material's values only when it changes to another, so ask again when one draws twice in a row. */
@@ -783,9 +799,22 @@ export class Surfaces {
       to.stencilZPass = from.stencilZPass;
     };
 
-    const plain = new Set<THREE.Object3D>();
-    scene.traverse((o) => {
-      if (this.sharp && ((o.parent && plain.has(o.parent)) || this.sharp(o))) plain.add(o);
+    if (first) this.frame++;
+    // What three.js will leave out needs no preparing. In a large world that is nearly everything.
+    const view = new THREE.Frustum().setFromProjectionMatrix(
+        new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      ),
+      cull = !r.capabilities.reversedDepthBuffer,
+      seen = (o: Drawn) =>
+        !cull || !o.frustumCulled || (o instanceof THREE.Sprite ? view.intersectsSprite(o) : view.intersectsObject(o));
+    const walk = (o: THREE.Object3D, plain: boolean): void => {
+      if (!o.visible) return;
+      plain ||= !!this.sharp?.(o);
+      if (o instanceof THREE.LOD && o.autoUpdate) o.update(camera);
+      if (o.layers.test(camera.layers)) prepare(o, plain);
+      for (const child of o.children) walk(child, plain);
+    };
+    const prepare = (o: THREE.Object3D, plain: boolean): void => {
       const mesh = o instanceof THREE.Mesh;
       if (!mesh && !(o instanceof THREE.Points) && !(o instanceof THREE.Sprite)) {
         if (o instanceof THREE.Line) {
@@ -795,18 +824,25 @@ export class Surfaces {
         }
         return;
       }
+      if (!seen(o)) return;
       const own = this.ids.get(o) ?? 1 + (this.nextId++ % (SHARP - 1)),
-        id = own + (plain.has(o) ? SHARP : 0);
+        id = own + (plain ? SHARP : 0);
       this.ids.set(o, own);
       const real = o.material as THREE.Material | THREE.Material[],
         list = Array.isArray(real) ? real : [real];
-      const prev: Previous = this.prev.get(o) ?? {
-        m: o.matrixWorld.clone(),
-        s: o instanceof THREE.SkinnedMesh ? o.matrixWorld.clone().multiply(o.bindMatrixInverse) : null,
-        morph: null,
-        base: 1,
-      };
-      this.prev.set(o, prev);
+      let prev = this.prev.get(o)!;
+      const stale = !prev || prev.frame < this.frame - 1;
+      if (stale)
+        this.prev.set(
+          o,
+          (prev = {
+            m: o.matrixWorld.clone(),
+            s: o instanceof THREE.SkinnedMesh ? o.matrixWorld.clone().multiply(o.bindMatrixInverse) : null,
+            morph: null,
+            base: 1,
+            frame: this.frame,
+          }),
+        );
 
       // What to draw each of its materials with.
       const clearing = list.map(() => none as THREE.Material);
@@ -833,10 +869,12 @@ export class Surfaces {
       });
 
       const geometry = o.geometry as THREE.BufferGeometry,
-        drawn = !!stand.find((m) => m !== none) && o.visible,
-        shape = drawn ? this.shape(geometry, after) : null,
-        places = drawn && mesh ? this.places(o, after) : null,
-        bones = o instanceof THREE.SkinnedMesh ? this.bones(o.skeleton, after, done) : null,
+        drawn = !!stand.find((m) => m !== none),
+        lastShape = drawn ? this.shape(geometry, after) : null,
+        lastPlaces = drawn && mesh ? this.places(o, after) : null,
+        shape = stale ? null : lastShape,
+        places = stale ? null : lastPlaces,
+        bones = o instanceof THREE.SkinnedMesh ? this.bones(o.skeleton, after, done, stale) : null,
         morph = mesh ? o.morphTargetInfluences : undefined,
         // Shape keys start from what is left after all of them, unless they are given as differences.
         base = morph ? (geometry.morphTargetsRelative ? 1 : 1 - morph.reduce((a, b) => a + b, 0)) : 1,
@@ -908,6 +946,7 @@ export class Surfaces {
         resend(using as THREE.ShaderMaterial);
       };
       after.push(() => {
+        prev.frame = this.frame;
         prev.m.copy(o.matrixWorld);
         if (o instanceof THREE.SkinnedMesh) prev.s!.multiplyMatrices(o.matrixWorld, o.bindMatrixInverse);
         if (morph) {
@@ -915,7 +954,8 @@ export class Surfaces {
           prev.base = base;
         }
       });
-    });
+    };
+    walk(scene, false);
 
     const bg = scene.background,
       sh = r.shadowMap.autoUpdate,
@@ -924,6 +964,7 @@ export class Surfaces {
     try {
       scene.background = null;
       scene.overrideMaterial = null;
+      scene.matrixWorldAutoUpdate = false; // everything is where the picture just had it
       r.shadowMap.autoUpdate = false;
       r.setRenderTarget(target);
       r.setClearColor(0, 0);
@@ -931,14 +972,14 @@ export class Surfaces {
       r.render(scene, camera);
       // Glass and the like, over the same depths.
       if (clears.length && r.extensions.has('EXT_float_blend')) {
-        const seen = camera.layers.mask;
+        const { mask: shown } = camera.layers;
         for (const [o, m] of clears) {
           const { mask } = o.layers;
           undo.push(() => (o.layers.mask = mask));
-          o.layers.mask = mask & seen ? 1 << 31 : 0;
+          o.layers.mask = mask & shown ? 1 << 31 : 0;
           o.material = m;
         }
-        undo.push(() => (camera.layers.mask = seen));
+        undo.push(() => (camera.layers.mask = shown));
         camera.layers.mask = 1 << 31;
         u.uClear.value = true;
         last = null;
@@ -949,6 +990,7 @@ export class Surfaces {
       for (const f of undo) f();
       scene.background = bg;
       scene.overrideMaterial = over;
+      scene.matrixWorldAutoUpdate = moves;
       r.shadowMap.autoUpdate = sh;
       r.setClearColor(cc, ca);
     }

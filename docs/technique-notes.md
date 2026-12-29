@@ -946,7 +946,10 @@ Frame time from the button on `/jungle.html`, one run, at 654 x 952 with the gam
 | Painted, lowest quality | 29.4 (34) | 6.0 ms |
 
 - The game alone misses 60 fps there, so no change to the painter can reach it at that setting.
-- The lowest level paints a quarter of the pixels with fewer than half of the strokes, yet still adds 6.0 ms. So much of the cost follows neither. The second drawing of the plants is the likely cause, but the passes were not timed one by one.
+- The lowest level paints a quarter of the pixels with fewer than half of the strokes, yet still adds 6.0 ms. So much of the cost follows neither. See the next point.
+- **What was found later.** Most of the preparation was wasted. The jungle holds 14,000 objects, about 340 of them in view, and each frame the surface pass prepared all of them and worked out all their places again. It now does so only for what is in view. On the cloud machine's processor that went from 28 to 6 ms a frame, where the game's own drawing takes 5. This share does not depend on resolution, which fits the 6.0 ms that stayed at the lowest quality.
+- Each corner also turned a normal that was then thrown away. Without that, the pass takes about 7% less time on a CPU renderer.
+- The surface data is identical, bit for bit, on the five game frames compared: standing, jogging, two in a fast turn, and at the waterfall. The page has not been timed again on a real GPU.
 - The button pauses the game, so its own automatic quality, which steps down when frames are slow, does not act during the test.
 
 ## Ideas, not yet tried
