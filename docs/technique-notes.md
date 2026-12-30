@@ -1098,6 +1098,42 @@ Frame time on the M5 laptop at 1718 x 1222, 29 December, one run, both kinds of 
 - Everything at its usual settings still passes 60 fps, with real marks: Contour 15.0 ms (67), size 0.6 15.9 (63), "like Van Gogh" 14.8 (67). Swirl has the least to spare, 0.3 ms.
 - This run does not compare well with earlier ones. The unpainted scene took 3.8 ms, against 1.9-2.0 before, so the laptop was probably busy with something else for part of it.
 
+## Fewer buried strokes in Swirl
+
+29 December 2026. Swirl's strokes are more than twice as long as those of Dabs, but there were as many of them for each part of the picture. So about 44 lay on each pixel, and nearly all were buried. A new style setting, `sparse`, leaves out 60% of the broadest strokes and 30% of the fine ones. Only Swirl has it on.
+
+Fragments worked out for each pixel in Ballroom, one still at 800 x 450. "Solid paint, at most" is what the pass that finds solid paint covers. The GPU can skip part of it.
+
+| | Before | After |
+|---|---|---|
+| Visible pass | 11.5 | 9.3 |
+| Solid paint, at most | 32.4 | 22.0 |
+
+- **Where the visible work was:** 7.5 of the 11.5 were fine strokes, against 3.2 in Dabs. The two broad brushes together were 1.5, because skipping buried paint already deals with them there.
+- **Tried and dropped:** leaving out half of the medium strokes. They close the shadows on walls, and without them red specks showed inside a dark one.
+
+`tools/capture.mjs`, Swirl, 480 x 270, scene and camera moving. "Before" is `sparse=0`, run together.
+
+| Scene | Bare canvas, before / after | Strokes, before / after | Layers, before / after | Follows, before / after | Slide, before / after | Usual slip, before / after |
+|---|---|---|---|---|---|---|
+| Ballroom | 0.0 / 0.0% | 124,000 / 106,000 | 43.8 / 32.4 | 0.42 / 0.43 | 0.08 / 0.07 | 1.6 / 1.7° |
+| Valley | 0.1 / 0.1% | 131,000 / 111,000 | 44.6 / 32.8 | 0.45 / 0.47 | 0.02 / 0.01 | 1.9 / 2.6° |
+| Portrait | 0.0 / 0.0% | 86,000 / 74,000 | 44.1 / 30.9 | 0.46 / 0.47 | 0.05 / 0.04 | not measured |
+
+- In the half-speed video of Ballroom, a small red speck showed now and then in the dark shadow on the wall.
+- Contour and "like Van Gogh" also have long strokes. They were left as they are.
+
+Frame time on the M5 laptop at 1718 x 1222, 29 December, one run, both ways in the same run. Not timed on the RTX 4080.
+
+| Ballroom, Swirl | ms (frames a second) |
+|---|---|
+| No strokes left out, as before | 16.4 (61) |
+| With `sparse` | 14.8 (68) |
+| With `sparse` and made-up marks | 13.9 (72) |
+
+- **Swirl takes 10% less time.** That wins back more than real marks cost it (1.0 ms in the run before). With one run, part of it may be chance, but the old way took the same 16.4 ms as in that run.
+- Everything at its usual settings passes 60 fps. Swirl (68), Contour (67), "like Van Gogh" (67) and size 0.6 (65) now have about as much to spare.
+
 ## Ideas, not yet tried
 
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.

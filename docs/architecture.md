@@ -29,7 +29,7 @@ Most of it is in `src/painter.ts`, and pass 3 in `src/surfaces.ts`. `Painter.ren
 
 ### Skipping buried paint
 
-About 17 strokes lie on each pixel in Dabs and 40 in Swirl, but only the last few show. A stroke's place in the pool sets its depth, later ones nearer. `mCore` draws the two broader brushes topmost first and writes depth only where the paint is fully solid. `mStroke` then paints in the usual order, and the depth test throws away everything below that before its shader runs. The picture is the same as without it, to within rounding.
+About 17 strokes lie on each pixel in Dabs and 32 in Swirl, but only the last few show. A stroke's place in the pool sets its depth, later ones nearer. `mCore` draws the two broader brushes topmost first and writes depth only where the paint is fully solid. `mStroke` then paints in the usual order, and the depth test throws away everything below that before its shader runs. The picture is the same as without it, to within rounding.
 
 `mCore` and `mStroke` share their shader text and uniforms, and `CORE` marks what differs. Both must place a stroke's edges and decide its alpha in the same way. Everything that is the same for a whole stroke belongs in `mLook`, which runs once per stroke; the ribbons run for every corner. What a stroke hands to its pixels is packed into 13 numbers (10 for `mCore`), because laptop and phone GPUs store it in memory for every corner. Add to it sparingly. `painter.skipHidden` sets how many brushes take part (2), and 0 turns it off.
 
@@ -132,7 +132,7 @@ A `BrushStyle` sets the brush, and also what a painter would choose rather than 
 - **`SHARE`** is how much of the picture each layer has slots for. If a picture wants more, that layer thins out evenly over the one below it. Raising it costs time for every slot.
 - **Four ribbons** draw the strokes, one per layer, and two more draw outlines with the two finer brushes. `bend` gives each 8, 4, 2 or 1 segments by its usual length: over 45 px, over 24, over 12, or less, before `unit`. One instance is a whole row of the pool (256 strokes), because GPUs are slow with instances of a few corners. So `position.z` holds the brush, 4 more for outlines, and 8 times the place in the row.
 - **Count grid**: `CELL` gives the layers 256, 256, 512 and 1024 columns of a 2048 x 512 target.
-- **Pool size**: full coverage wants about four strokes per cell, and a cell is `(2 * spacing)^2` pixels. `SPARE` adds room because `mUpdate` lets a cell hold 1.6 times its share, and new strokes start only in empty slots. Change them together.
+- **Pool size**: full coverage wants about four strokes per cell, and a cell is `(2 * spacing)^2` pixels. `SPARE` adds room because `mUpdate` lets a cell hold 1.6 times its share, and new strokes start only in empty slots. Change them together. `sparse` scales the wanted number and the slots alike, by `THIN_OUT`.
 - **Object ids** are per mesh. All copies in an `InstancedMesh` share one.
 
 ## Quality

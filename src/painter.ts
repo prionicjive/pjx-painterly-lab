@@ -19,6 +19,7 @@ const N = 256, // strokes in one row of the pool
   SIZES = [1.25, 0.5, 0.25, 0.125], // the four brushes, broad to finest, as shares of the brush width
   SPACING = [23.75, 10.5, 6, 3.2], // pixels between strokes of each brush
   SHARE = [1, 1, 0.8, 0.15], // how much of the picture each brush has slots for; the finest goes only on small shapes
+  THIN_OUT = [0.6, 0, 0.3, 0], // how much of each brush `sparse` leaves out
   SPARE = 1.6; // slots per stroke wanted: a cell may hold 1.6 times its share, and new strokes need empty slots
 const SEGMENTS = [8, 4, 2, 1]; // how many pieces a stroke may bend in; see `bend`
 export const OVER = 1.07; // paint a little past the frame so strokes enter from outside it
@@ -44,6 +45,8 @@ export interface BrushStyle {
   /** How many pixels paint may spill past an edge. */
   loose: number;
   coverage: number;
+  /** 0 to 1: fewer strokes of the broadest brush and the fine one, for styles whose long strokes bury most of them. */
+  sparse: number;
   /** 1 = strokes are cut from scans of real brush marks, 0 = from made-up ones. `dry` and `square` work on both. */
   real: number;
   /** How much strokes differ in shape (round, flat, dragged, smeared) and size. 0 = all alike. Small shapes stay as they are. */
@@ -196,7 +199,7 @@ S surf(vec2 uv){ivec2 p=ivec2(clamp(uv,0.,.99999)*vec2(textureSize(gPos,0)));vec
  else{s.P=a.xyz;s.N=n.xyz;vec4 d=texelFetch(gDis,p,0);s.D=d.xyz;s.bends=d.w>2.;s.spin=s.bends?d.w-4.:d.w;}return s;}
 `;
 const CELL = `
-uniform vec4 spacing; uniform float coverage;
+uniform vec4 spacing; uniform float coverage,sparse;
 vec2 cellOf(vec2 uv,int L){return floor(uv*res/(2.*spacing[L]));}
 ivec2 cellTexel(vec2 uv,int L){return ivec2(cellOf(uv,L))+ivec2(L==0?0:L==1?256:L==2?512:1024,0);}
 `;
@@ -231,6 +234,7 @@ export function pass(frag: string, uniforms: Values, n = 1): THREE.RawShaderMate
 /** Paints the colours it sees. */
 const PLAIN = {
   coverage: 1,
+  sparse: 0,
   real: 1,
   variety: 0.5,
   mass: 0,
@@ -280,6 +284,7 @@ export const STYLES: Record<StyleName, BrushStyle> = {
     sat: 1.3,
     ground: 0x3f5a78,
     loose: 5,
+    sparse: 1,
   },
   Knife: {
     ...PLAIN,
@@ -532,7 +537,8 @@ ${THIN}// The flow at a screen position, laid onto the surface there: the direct
 vec3 laid(float t,S s){vec3 v=right*cos(t)+up*sin(t),e=normalize(cam-s.P);
  return normalize(v-e*dot(v,s.N)/max(dot(e,s.N),.05));}
 vec3 along(vec2 uv,S s){vec2 d=textureLod(flow,uv,0.).xy;return laid(.5*atan(d.y,d.x),s);}
-float want(vec2 uv,int L){vec2 z=textureLod(flow,uv,0.).zw;float d=z.y;if(d<0.)return 0.;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);if(calm>0.){float g=1.+.7*z.x;k/=1.+.75*(g*g-1.);}return 4.*coverage*k;}
+const float THIN_OUT[4]=float[4](${THIN_OUT.map((x) => x.toFixed(3)).join()});
+float want(vec2 uv,int L){vec2 z=textureLod(flow,uv,0.).zw;float d=z.y;if(d<0.)return 0.;float k=L==0?1.:clamp(d-float(L-1),0.,1.);if(L==1)k=mix(.2,1.,k);if(calm>0.){float g=1.+.7*z.x;k/=1.+.75*(g*g-1.);}return 4.*coverage*k*(1.-sparse*THIN_OUT[L]);}
 // How surely this is just inside an outline. Across a flat surface 1/distance changes evenly, so a dip on either side means
 // that something further away begins there. A bare picture has no distances: there, take the darker side of a colour edge.
 float outline(vec2 uv){vec4 z=vec4(VP[0].w,VP[1].w,VP[2].w,VP[3].w-back);S s=surf(uv);float e=0.,r=linePx*(1.-.45*smoothstep(1.8,2.8,textureLod(flow,uv,0.).w));   // finer on small shapes
@@ -641,6 +647,7 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);bool spare=ij.y-
       ...surf(),
       spacing: new THREE.Vector4(),
       coverage: 1,
+      sparse: 0,
       variety: 0,
       s0: t,
       s1: t,
@@ -1020,6 +1027,7 @@ void main(){ivec2 ij=ivec2(int(position.x),gl_InstanceID);vec4 a=texelFetch(s0,i
       rows: new THREE.Vector4(),
       spacing: new THREE.Vector4(),
       coverage: 1,
+      sparse: 0,
     },
     {
       blending: THREE.CustomBlending,
@@ -1503,7 +1511,10 @@ export class Painter {
       sum = (a: number[]) => a.reduce((x, y) => x + y),
       fit = (size: number, coverage: number) => {
         const want = (s: number) =>
-          SPACING.map((d, i) => Math.ceil((SHARE[i] * SPARE * coverage * this.w * this.h) / (d * s * unit) ** 2 / N));
+          SPACING.map((d, i) => {
+            const share = SHARE[i] * SPARE * coverage * (1 - this.p.sparse * THIN_OUT[i]);
+            return Math.ceil((share * this.w * this.h) / (d * s * unit) ** 2 / N);
+          });
         let need = want(size);
         if (sum(need) > most) {
           size *= Math.sqrt(sum(need) / (most - SIZES.length)); // the spare rows allow for rounding up
@@ -1862,7 +1873,15 @@ export class Painter {
       hex = (c: number) => new THREE.Color().setHex(c, THREE.LinearSRGBColorSpace); // display colours, as in the picture
     const [cur, nxt] = this.state;
     this.run(this.m.mNear, this.near, surf);
-    this.set(this.mCount, { ...surf, s0: cur.textures[0], gNear: this.near.texture, rows, spacing, coverage });
+    this.set(this.mCount, {
+      ...surf,
+      s0: cur.textures[0],
+      gNear: this.near.texture,
+      rows,
+      spacing,
+      coverage,
+      sparse: p.sparse,
+    });
     const cc = r.getClearColor(new THREE.Color()),
       ca = r.getClearAlpha();
     r.setClearColor(0, 0);
@@ -1876,6 +1895,7 @@ export class Painter {
       ...surf,
       spacing,
       coverage,
+      sparse: p.sparse,
       s0: cur.textures[0],
       s1: cur.textures[1],
       s2: cur.textures[2],

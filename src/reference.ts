@@ -286,6 +286,7 @@ function brush(k: Marks, p: Palette): BrushStyle {
     loose: 3 + 3 * seen,
     coverage: 1,
     real: 1,
+    sparse: 0,
     variety: 0.5 * (1 - drawn),
     mass: 0.75 * drawn,
     lift: 0,

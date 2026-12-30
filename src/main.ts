@@ -679,6 +679,8 @@ function start(): void {
           one('dancers', 'Dabs', 'brush size 0.6', () => (painter.p.size = 0.6)),
           // How much skipping buried paint saves.
           one('dancers', 'Swirl', 'buried paint drawn too', () => (painter.skipHidden = 0)),
+          // What laying fewer broad and fine strokes saves in Swirl.
+          one('dancers', 'Swirl', 'no strokes left out', () => (painter.p.sparse = 0)),
           one('dancers', 'Dabs', 'brush size 0.6, buried paint drawn too', () => {
             painter.p.size = 0.6;
             painter.skipHidden = 0;
