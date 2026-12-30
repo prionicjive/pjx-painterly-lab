@@ -269,7 +269,7 @@ function rewind(vertex: string, known: (name: string) => boolean, raw: boolean):
   vertex = vertex.replace(/\/\/.*|\/\*[^]*?\*\//g, '');
   // Set declarations aside, so that only uses change.
   vertex = vertex.replace(
-    /^[ \t]*(?:layout\s*\([^)]*\)\s*)?(uniform|attribute|in|varying|out|flat)\b[^;(){}]*;|^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif|undef|extension)\b.*$/gm,
+    /\bstruct\s+\w+\s*\{[^}]*\}\s*;|^[ \t]*(?:layout\s*\([^)]*\)\s*)?(uniform|attribute|in|varying|out|flat)\b[^;(){}]*;|^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif|undef|extension)\b.*$/gm,
     (text, kind?: string) => {
       const m = kind === 'uniform' && /uniform\s+((?:(?:highp|mediump|lowp)\s+)?(\w+))\s+([^;]*);/.exec(text);
       if (m)

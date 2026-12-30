@@ -179,6 +179,15 @@ With effects, the finished picture is no longer what one `renderer.render` call 
 
 If no scene is left, or it went into a texture that was then shown smaller than the canvas, `FrameReader` paints from the picture alone. The two ways keep strokes in different spaces, so a change between them starts from a blank canvas. To avoid flicker it goes back only after 10 frames with a scene.
 
+`paint` needs a function to wrap. `follow` and `finish` do the same with everything drawn between them, for the browser extension. `Steps.start` then stays in place from one `finish` to the next, and mistakes of the painter are kept for `finish`, because they must not stop the page's own drawing. If a page draws nothing new, `again` looks at the last scene once more and paints over the kept copy of the canvas.
+
+## The Chrome extension
+
+`extension/README.md` says which file does what. Two things to know before changing the renderer:
+
+- **The page has its own copy of three.js.** `extension/src/painter.ts` makes `instanceof` go by three.js's `is...` flags. A class that is newly used with `instanceof` in `src/` has to be added to its list.
+- **The renderer may be older than the painter.** `extension/src/older.ts` makes up for that: how a target with several textures is marked, the order of arguments, shader parts that did not exist yet, and before 0.138 the making of such targets and the copying of the canvas. Ordinary materials of such pages count as shaders of their own, because their text differs a little from ours (`usualPlacing`), so they are borrowed instead of drawn with `plain`.
+
 ## Leaving things unpainted
 
 `Painterly.sharp` picks objects to leave as the page drew them. `Surfaces` adds `SHARP` (131071) to their ids; all others stay below it, and the sum still leaves room for the fraction that `mNear` adds. `mFlow` asks for no strokes there, and `mFinish` shows the picture where the id says so, blended over the nearest four pixels because the surface pass has no smoothing. `Painterly.paint` takes that from the page's own canvas at full size, so text stays crisp at any quality; `render` takes it from `ldr`. Only things that leave a surface can stay sharp, so not glass, lines or glows.
