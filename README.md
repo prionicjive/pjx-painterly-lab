@@ -87,7 +87,7 @@ That is all it needs. It follows the canvas size, pixel ratio, tone mapping and 
 | `paint(draw, seconds?)` | Runs `draw`, which draws one frame on the canvas in as many steps as it likes, and paints over the result. It finds the scene behind it by itself |
 | `paintPicture(texture, { fresh })` | Paint a finished picture that three.js did not draw, such as a video or another canvas, and fill the canvas with it. Less steady than a scene |
 | `follow()`, `finish()`, `again()` | `paint` for a page you cannot change: `follow` watches what it draws, `finish` paints that, and `again` paints the last picture once more if the page drew nothing new |
-| `setStyle(style)` | Dabs, Swirl, Knife, Dry, Sunlit, Blocks, Contour, Lamplit, your own, or what `studyPainting` found. `STYLES` has the settings of the ready-made ones, to start from |
+| `setStyle(style)` | Dabs, Swirl, Knife, Dry, Sunlit, Blocks, Contour, Lamplit, Watercolor, your own, or what `studyPainting` found. `STYLES` has the settings of the ready-made ones, to start from |
 | `studyPainting(from)` | Measures the colors and brushwork of a painting, from an address, a file or a loaded picture. A frame around it is left out. The result is plain data, so you can keep it as JSON and skip the study |
 | `progress` | How far the painting has come, 0 to 1. Lower it and the painting comes undone. 1 unless set |
 | `settings` | Every brush, color and canvas setting, live: `painterly.settings.size = 0.6` |

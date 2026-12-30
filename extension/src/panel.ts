@@ -19,6 +19,7 @@ const FIRST: [Key, string, number, number][] = [['size', 'Brush size', 0.6, 2.5]
     ['broken', 'Broken color', 0, 2],
     ['line', 'Outlines', 0, 1],
     ['lost', 'Lost edges', 0, 1],
+    ['margin', 'Paper edge (watercolor)', 0, 60],
     ['calm', 'Calm background', 0, 1],
     ['streak', 'Streaked color', 0, 1],
     ['impasto', 'Heavy lights', 0, 1],

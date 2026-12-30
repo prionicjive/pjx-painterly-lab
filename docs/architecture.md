@@ -19,7 +19,7 @@ Most of it is in `src/painter.ts`, and pass 3 in `src/surfaces.ts`. `Painter.ren
 | 9 | `mUnder` | full, 2 targets | Toned canvas under the paint, with alpha 0 |
 | 10 | `mCore` | the same, depth only | How high the solid paint reaches in each pixel. See below |
 | 11 | `mStroke` | the same | Every stroke as a bent ribbon, blended into colour and paint height. Alpha ends up as how much of the pixel is painted |
-| 12 | `mFinish` | screen | Relief lighting, canvas weave, saturation, warmth |
+| 12 | `mFinish`, or `mPaper` with `wash` | screen | Relief lighting, canvas weave, saturation, warmth. For watercolor: pigment on paper |
 
 `view: 'post'` swaps 6-11 for `mKuw` (anisotropic Kuwahara) and `mPost` (bristle texture). `'compare'` runs both routes, so it costs more than either.
 
@@ -118,6 +118,11 @@ A `BrushStyle` sets the brush, and also what a painter would choose rather than 
 - **Paint and canvas**: `body` makes lights thick and darks thin, `bare` sets how much of the toned canvas's own colour shows, and `detail` below 1 leaves out fine strokes.
 
 - **Weight on the subject** (`calm`, `streak`, `impasto`, `accent`): `mFlow` works out how quiet each place is, from its distance behind `mFocus` and how plain it is, and writes that to `z`. `want` asks for fewer strokes there, and `mLook` makes them broader and flatter. The post filter needs the old `z`, so `mFlow` runs again for it. A streak is a second colour (`vB.z`), mixed in by the blue channel of the brush texture. Accents are fine strokes that go into the first of the two outline ribbons, so they are drawn last. Which strokes are accents is worked out live, and at the threshold an accent looks like an ordinary stroke, so it does not pop. `impasto` is partly in the stroke (`thick`) and partly in `mFinish` (cast shadows).
+
+- **Watercolor** (`wash`, `margin`): the strokes stay as they are, and what they are made of changes in three places.
+  - `mWash` draws the brush texture: washes with soft or dark edges, and blooms. Green is how much pigment settles there, with 0.5 as mixed, and `mStroke` writes that to the height target.
+  - `WASH` in `mStroke` makes all but the broadest brush see-through. That one stays solid, so `mCore` still works, but with one brush. In quiet places the medium brush nearly vanishes, which leaves large plain washes.
+  - `mPaper` replaces `mFinish`. It turns each color into a density of pigment, changes how much there is (from the strokes, at the edge of a dark wash, in the hollows of the paper), and lays it on `ground`, which is the paper here. Lights thin out to nothing. `margin` ends the washes short of the picture's edge. `KEEP` is the end that both finishes share.
 
 ## Like a painting, and painting itself
 

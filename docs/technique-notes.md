@@ -9,7 +9,7 @@ Inspired by Taylor's painterly renderer in a 2004 Full Sail student game. It att
 - Reads colour, position, surface direction and motion from each frame.
 - Each stroke remembers a spot in the world and rides and turns with that surface. New ones appear only where coverage thins. There are about 60,000-200,000, depending on the picture and brush.
 - Paint thickness, canvas texture and colour grading are post-processing.
-- Styles: Dabs, Swirl, Knife and Dry paint the colours they see, apart from streaks and accents. Sunlit, Blocks, Contour and Lamplit also change them; see "Painting styles".
+- Styles: Dabs, Swirl, Knife and Dry paint the colours they see, apart from streaks and accents. Sunlit, Blocks, Contour and Lamplit also change them; see "Painting styles". Watercolor paints on paper; see "Watercolor".
 
 ## Prototype findings
 
@@ -1185,6 +1185,35 @@ What is not known:
 - **Not known:** how it feels while scrolling, and frame time. The painting is always a little behind the page, because the film has to arrive first. Painting a shared screen took 22.5 ms on the M5 laptop before the search for motion got cheaper.
 - A page's own full-screen dialogs open above the painting and stay unpainted. A site can forbid being filmed.
 
+## Watercolor
+
+30 December 2026. A ninth style: see-through washes on white paper. Edge darkening, pigment that settles in the paper and color as a density follow published work for 3D animation (Bousseau et al. 2006, Montesdeoca et al. 2017). There they are mostly filters over the picture. Here most of it is in the strokes, so it moves with the surfaces.
+
+- **Each stroke is a wash.** Some dry with a dark edge, some are wet and soft, some have a bloom. Broad ones are solid, finer ones let 30-40% of what is below through.
+- **Color is an amount of pigment.** More of it is deeper and richer, never gray. Lights are bare paper, and no dark is black.
+- **Quiet places** are left almost entirely to the broad washes. With medium strokes there, skies and water looked like pebbles.
+- **Shadow edges** are held (`hold`, as in Contour), because washes end crisply.
+- **The painting that paints itself** suits it: a pencil sketch, then washes over it.
+
+What went wrong first: gaps between washes came out as white holes, and then as gray patches, because mixing paper into a dark color is gray. A thinner wash of the same color hardly shows.
+
+`tools/capture.mjs`, 480 x 270, scene and camera moving:
+
+| Scene | Bare canvas | Strokes | Layers | Follows | Slide | Usual slip |
+|---|---|---|---|---|---|---|
+| Ballroom | 1.1% | 42,000 | 12.6 | 0.53 | 0.00 | 1.6° |
+| Valley | 0.8% | 44,000 | 12.8 | 0.60 | 0.01 | 1.9° |
+| Portrait | 0.2% | 31,000 | 14.2 | 0.62 | 0.00 | not measured |
+| Garden | 3.5% | 42,000 | 9.8 | 0.36 | 0.02 | 0.7° |
+| Garden, lowest quality, 640 x 360 | 5.4% | 17,000 | 8.8 | 0.37 | 0.02 | 1.1° |
+| Ballroom, from the picture alone | 0.7% | 43,000 | 12.6 | 0.16 | 0.00 | 5.4° |
+
+- "Bare" does not show as holes, because a thin wash lies there.
+- The score follows the strokes only. The grain of the paper, its rough margin and the dark line along strong edges are worked out on the screen. The first two are meant to stay put, like a real sheet.
+- Dabs in Ballroom and Glass, and Contour in Ballroom, are identical to the version before, pixel for pixel.
+- **Frame time has not been measured on a real GPU.** On a CPU renderer, Ballroom at 640 x 360 takes as long as Dabs (1.02 s) and less than Swirl (1.49) and Contour (1.40). It has fewer strokes, but blends more see-through paint, which can weigh more on a real GPU, as it did with real brush marks. The speed test on the lab page now includes it.
+- Still weak: clear glass gets a broken, jagged rim, or vanishes on a pale ground (one of the two in Flowers), and foregrounds without detail look slightly pebbled.
+
 ## Ideas, not yet tried
 
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.
@@ -1195,4 +1224,5 @@ What is not known:
 - Lu et al. 2010, strokes carried by image motion: https://gfx.cs.princeton.edu/pubs/Lu_2010_IPS/lu_2010_ips.pdf
 - Lu et al. 2013, RealBrush, painting with scanned strokes: https://pixl.cs.princeton.edu/pubs/Lu_2013_RPW/Lu_2013_RPW.pdf
 - Anisotropic Kuwahara filter, 2009: https://diglib.eg.org/handle/10.2312/CGF.v28i7pp1955-1963
-
+- Bousseau et al. 2006, watercolor for animation: https://artis.inrialpes.fr/Publications/2006/BKTS06
+- Montesdeoca et al. 2017, edge- and paper-based watercolor effects: https://diglib.eg.org/handle/10.2312/npar2017a02, and its code: https://github.com/semontesdeoca/MNPR
