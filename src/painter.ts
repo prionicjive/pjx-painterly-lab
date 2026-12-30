@@ -27,7 +27,7 @@ const V3 = THREE.Vector3,
   V2 = THREE.Vector2;
 
 export type View = 'strokes' | 'post' | 'compare' | 'scene';
-export type StyleName = 'Dabs' | 'Swirl' | 'Knife' | 'Dry' | 'Sunlit' | 'Blocks' | 'Contour' | 'Lamplit';
+export type StyleName = 'Dabs' | 'Swirl' | 'Knife' | 'Dry' | 'Sunlit' | 'Blocks' | 'Contour' | 'Lamplit' | 'Watercolor';
 export interface BrushStyle {
   size: number;
   length: number;
@@ -88,6 +88,12 @@ export interface BrushStyle {
   impasto: number;
   /** A few loaded strokes, laid last, where a light or a dark stands out. */
   accent: number;
+
+  /** 1 = watercolor: see-through washes on white paper, `ground`, instead of paint on canvas. 0 = off. `relief` then sets how
+   *  unevenly the pigment dries, and `canvas` how rough the paper is. */
+  wash: number;
+  /** Bare paper left around a watercolor, in 800ths of the picture's height. 0 = washes run to the edge. */
+  margin: number;
 }
 export interface PaintSettings extends BrushStyle {
   /** Share of strokes redone each second even when nothing moves. */
@@ -255,6 +261,8 @@ const PLAIN = {
   streak: 0.6,
   impasto: 0.7,
   accent: 0.6,
+  wash: 0,
+  margin: 0,
 };
 export const STYLES: Record<StyleName, BrushStyle> = {
   Dabs: {
@@ -426,10 +434,43 @@ export const STYLES: Record<StyleName, BrushStyle> = {
     body: 1,
     bare: 0.6,
   },
+  // Transparent washes that dry with dark edges. Lights are bare paper.
+  Watercolor: {
+    ...PLAIN,
+    wash: 1,
+    margin: 22,
+    hold: 1,
+    calm: 1,
+    streak: 0.5,
+    impasto: 0,
+    accent: 0,
+    size: 1.7,
+    length: 0.7,
+    curl: 0.5,
+    swirl: 0.2,
+    relief: 1,
+    vary: 0.3,
+    dry: 0.2,
+    square: 2.6,
+    sat: 1.25,
+    ground: 0xfbf7ee,
+    loose: 3,
+    coverage: 1.2,
+    variety: 0.5,
+    mass: 0.4,
+    lift: 0.06,
+    tint: 0.25,
+    lights: 0xffeec8,
+    shades: 0x3c4a8c,
+    bare: 0.1,
+  },
 };
 
 /** Each style's name, for lists of buttons. */
 export const STYLE_NAMES = Object.fromEntries(Object.keys(STYLES).map((k) => [k, k])) as Record<StyleName, string>;
+
+/** Display colours, as in the picture. */
+const hex = (c: number) => new THREE.Color().setHex(c, THREE.LinearSRGBColorSpace);
 
 function makeMaterials() {
   const t = null,
@@ -700,16 +741,16 @@ void main(){ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);if(L>0)ij.y+=was
 
   // Alpha starts at 0 here, so after the strokes are drawn it holds how much of each pixel they cover.
   const mUnder = pass(
-    `uniform sampler2D ldr;uniform vec3 ground;uniform float bare,progress;uniform vec2 res;void main(){vec3 c=textureLod(ldr,uv,4.5).rgb;float n=vn(uv*vec2(90.,14.))*.6+vn(uv*vec2(23.,40.))*.4;
- o0=vec4(mix(c,ground*(.55+.6*luma(c)),bare+.2*n),0.);
+    `uniform sampler2D ldr;uniform vec3 ground;uniform float bare,progress;uniform bool wash;uniform vec2 res;void main(){vec3 c=textureLod(ldr,uv,4.5).rgb;float n=vn(uv*vec2(90.,14.))*.6+vn(uv*vec2(23.,40.))*.4;
+ o0=vec4(wash?pow(c,vec3(1.-bare-.2*n)):mix(c,ground*(.55+.6*luma(c)),bare+.2*n),0.);   // under a wash, a thinner one
  // A painting in the making starts as a toned canvas with a sketch in charcoal, drawn along the edges in the picture.
  if(progress<1.){float grain=vn(uv*res*.55)*.6+vn(uv*res*.23+7.)*.4;vec2 px=res.y/800./res,u=uv+(vec2(vn(uv*vec2(23.,17.)),vn(uv*vec2(19.,29.)+5.))-.5)*7.*px;
   float e=0.;for(int k=0;k<2;k++){vec2 v=u+float(k)*px*vec2(3.5,-2.5);vec3 gx=textureLod(ldr,v+vec2(px.x,0.)*1.2,1.).rgb-textureLod(ldr,v-vec2(px.x,0.)*1.2,1.).rgb,gy=textureLod(ldr,v+vec2(0.,px.y)*1.2,1.).rgb-textureLod(ldr,v-vec2(0.,px.y)*1.2,1.).rgb;
    e=max(e,smoothstep(.07,.3,length(gx)+length(gy))*(k==0?1.:.6));}
   float drawn=smoothstep(0.,.08,progress*1.6-.1*vn(uv*vec2(5.,4.)+3.));e*=drawn*smoothstep(.15,.6,grain+.25*e);
   vec3 bareC=ground*(.92+.13*grain);o0.rgb=mix(mix(bareC,bareC*.28,.8*e),o0.rgb,smoothstep(.75,1.,progress));}
- o1=vec4(.05*n,0.,0.,1.);}`,
-    { ldr: t, ground: new THREE.Color(), bare: 0.38, progress: 1, res: new V2() },
+ o1=vec4(wash?.5:.05*n,0.,0.,1.);}`,
+    { ldr: t, ground: new THREE.Color(), bare: 0.38, progress: 1, wash: false, res: new V2() },
     2,
   );
 
@@ -752,6 +793,21 @@ void main(){vec2 at=uv*4.,c=floor(at),f=at-c;float u=f.x,v=f.y*2.-1.;bool drag=c
     { marks: t, dry: 0, square: 3 },
   );
 
+  // Washes instead of bristles. Red is how soon each part dries, green how much pigment settles there (0.5 = as mixed), blue
+  // where the second color has run in, alpha how far inside the wash it is. Four kinds up: a wet wash with a soft edge, one that
+  // dried with a dark edge, a dragged one with a ragged end, and a bloom, where water pushed the pigment outwards.
+  const mWash = pass(
+    `float fb(vec2 p){return vn(p)*.5+vn(p*2.1+7.)*.3+vn(p*4.3+3.)*.2;}
+void main(){vec2 at=uv*4.,c=floor(at),f=at-c;float u=f.x*2.-1.,v=f.y*2.-1.,sd=c.x*17.3+3.+c.y*71.;vec2 p=vec2(u*2.,v)*1.6+sd;
+ bool wet=c.y==0.,drag=c.y==2.,bloom=c.y==3.;float e=drag?5.:3.;
+ float d=1.-pow(pow(abs(u),e)+pow(abs(v),e),1./e)-.16*fb(p*1.3)-(drag?.25*smoothstep(-.2,1.,u)*vn(vec2(v*9.+sd,u*2.)):.06*vn(p*7.));   // 0 at its edge
+ float a=smoothstep(0.,wet?.42:.07,d),n=fb(p*.9+31.);
+ float g=.5+.5*(n-.5)-.05*smoothstep(.1,.4,d);if(!wet)g+=.32*exp(-pow(max(d-.03,0.)/.05,2.));
+ if(bloom){float q=length(vec2(u*1.3,v)-.3*vec2(vn(vec2(sd,1.))-.5,vn(vec2(sd,2.))-.5))-.42+.30*(vn(p*3.)-.5)+.12*(vn(p*8.)-.5);g+=.14*exp(-pow(q/.045,2.))-.10*smoothstep(.02,-.25,q);}
+ o0=vec4(n,clamp(g,0.,1.),smoothstep(.35,.7,fb(p*.7+53.)),a*.75);}`,
+    {},
+  );
+
   // Route "post": anisotropic Kuwahara (Kyprianidis et al. 2009, polynomial weights 2010).
   const mKuw = pass(
     `uniform sampler2D ldr,flow;uniform vec2 res;uniform float radius;
@@ -780,6 +836,12 @@ void main(){vec3 c=vec3(0.);float h=0.,W=0.;
     2,
   );
 
+  // The end of both finishes: things to leave as they are, with a soft edge.
+  const KEEP = `float a=see?textureLod(ldr,v,0.).a:1.;c=clamp(c,0.,1.);
+ if(keeps){vec2 p=v*vec2(textureSize(gPos,0))-.5;ivec2 i=ivec2(floor(p));p-=vec2(i);vec4 k;
+  for(int j=0;j<4;j++)k[j]=step(${SHARP}.5,texelFetch(gPos,clamp(i+ivec2(j&1,j>>1),ivec2(0),textureSize(gPos,0)-1),0).w);
+  c=mix(c,paged?texture(page,uv).rgb:textureLod(ldr,v,0.).rgb,mix(mix(k.x,k.y,p.x),mix(k.z,k.w,p.x),p.y));}
+`;
   const mFinish = pass(
     `uniform sampler2D col,hgt,ldr,gPos,page;uniform vec2 res;uniform float relief,sat,warm,canvas,unit,impasto;uniform bool see,keeps,paged;
 float H(vec2 p){float h=texture(hgt,p).r;vec2 q=p*res/unit*1.15;float w=.5+.25*(sin(q.x*2.1)*sin(q.y*1.05+3.14159*step(0.,sin(q.x*1.05)))+sin(q.y*2.1)*.6);return h*relief+w*canvas*.11*(1.-.6*smoothstep(.2,.8,h));}
@@ -791,12 +853,30 @@ void main(){vec2 e=1./res,v=(uv-.5)/float(${OVER})+.5;float h=H(v);vec2 g=vec2(H
  if(impasto>0.){float top=texture(hgt,v).r,dark=0.;   // paint between here and the lamp, higher than its light
   for(int i=1;i<=5;i++){float k=float(i)*1.1*unit;dark=max(dark,texture(hgt,v+vec2(-.65,.76)*k*e).r-top-.045*float(i));}
   c*=1.-impasto*min(.38,dark*1.2*relief)*(1.-.6*smoothstep(.7,1.,y));c+=impasto*relief*.16*smoothstep(.5,1.1,top)*max(0.,d-1.)*(.3+c);}
-float a=see?textureLod(ldr,v,0.).a:1.;c=clamp(c,0.,1.);
- if(keeps){vec2 p=v*vec2(textureSize(gPos,0))-.5;ivec2 i=ivec2(floor(p));p-=vec2(i);vec4 k;   // things to leave as they are, with a soft edge
-  for(int j=0;j<4;j++)k[j]=step(${SHARP}.5,texelFetch(gPos,clamp(i+ivec2(j&1,j>>1),ivec2(0),textureSize(gPos,0)-1),0).w);
-  c=mix(c,paged?texture(page,uv).rgb:textureLod(ldr,v,0.).rgb,mix(mix(k.x,k.y,p.x),mix(k.z,k.w,p.x),p.y));}
- o0=vec4(c*a,a);}`,
+${KEEP} o0=vec4(c*a,a);}`,
     { col: t, hgt: t, ldr: t, gPos: t, page: t, keeps: false, paged: false, see: false, res: new V2(), relief: 1, sat: 1, warm: 0, canvas: 0.5, unit: 1, impasto: 0 },
+  );
+  // The finish for washes. The strokes hold the color that was mixed; here it becomes pigment on paper. Pigment only takes light
+  // away, so its color is worked out as a density: twice as much of it is deeper and richer, never gray.
+  const mPaper = pass(
+    `uniform sampler2D col,hgt,ldr,gPos,page;uniform vec2 res;uniform vec3 ground;uniform float relief,sat,warm,canvas,unit,margin;uniform bool see,keeps,paged;
+float tooth(vec2 q){return vn(q*.42)*.45+vn(q*.21+9.)*.3+vn(q*.9+4.)*.25;}   // how high the paper stands
+vec3 thick(vec3 c){return -log(clamp(c,.015,1.));}
+void main(){vec2 v=(uv-.5)/float(${OVER})+.5,q=v*res/unit;float t=tooth(q);vec2 g=vec2(tooth(q+vec2(1.,0.)),tooth(q+vec2(0.,1.)))-t;
+ vec2 w=v+g*canvas*5.*unit/res;   // wet edges follow the paper
+ vec3 c=texture(col,w).rgb;float m=1.+relief*1.5*(texture(hgt,w).r*2.-1.),y=luma(c);
+ c=max(mix(vec3(y),c,sat),0.);c+=warm*mix(vec3(-.022,-.004,.035),vec3(.03,.012,-.03),smoothstep(.15,.8,y));
+ vec3 D=thick(c);float d=dot(D,vec3(1./3.)),near=0.;
+ for(int i=0;i<8;i++){float k=float(i)*.7854;near+=dot(thick(texture(col,w+vec2(cos(k),sin(k))*(i%2==0?3.:6.)*unit/res).rgb),vec3(1./24.));}
+ m+=relief*1.1*clamp(d-near,-.12,.45);   // pigment is carried to where a dark wash ends
+ float to=1.35*(1.-exp(-d*.75/1.35))*smoothstep(.02,.35,d);   // lights are paper, and no dark is black
+ m+=canvas*(.5-t)*1.1*smoothstep(0.,.5,d)*(1.-.5*smoothstep(1.,2.,d));   // it settles in the hollows
+ if(margin>0.){vec2 b=min(uv,1.-uv)*res/float(${OVER})/unit;float in_=min(b.x,b.y)-margin-.7*margin*(-.5+vn(q*.012)*.6+vn(q*.05+5.)*.3+vn(q*.3)*.1);m*=smoothstep(0.,2.5,in_)*(1.+.5*relief*exp(-pow(max(in_-3.,0.)/3.,2.)));}   // the washes stop short of the end of the sheet
+ m*=1.-canvas*.8*smoothstep(.6,.75,t)*(1.-smoothstep(.12,.45,d));   // and a thin wash misses the peaks
+ c=ground*exp(-D*to/max(d,1e-3)*max(m,0.));
+ c*=1.+canvas*.6*dot(g,vec2(.6,-.7));c=clamp(c,0.,1.);
+ ${KEEP} o0=vec4(c*a,a);}`,
+    { col: t, hgt: t, ldr: t, gPos: t, page: t, keeps: false, paged: false, see: false, res: new V2(), ground: new THREE.Color(), relief: 1, sat: 1, warm: 0, canvas: 0.5, unit: 1, margin: 0 },
   );
   const mCopy = pass(`uniform sampler2D src;void main(){vec4 c=texture(src,(uv-.5)/float(${OVER})+.5);o0=vec4(c.rgb*c.a,c.a);}`, {
     src: t,
@@ -937,9 +1017,11 @@ void main(){o0=o1=uvec4(0u);ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
     mUnder,
     mBrush,
     mMarks,
+    mWash,
     mKuw,
     mPost,
     mFinish,
+    mPaper,
     mCopy,
   };
 }
@@ -1079,6 +1161,9 @@ flat out uint vOwn;   // the color it must keep to
 #ifdef BY_COLOUR
 flat out uint vBase;
 #endif
+#ifdef WASH
+flat out float vSheer;   // how much of what is under it a wash hides
+#endif
 vec2 dirOf(vec2 d){float t=.5*atan(d.y,d.x);return vec2(cos(t),sin(t));}
 void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_InstanceID*${N}+(z8>>3);
 #ifdef CORE
@@ -1107,6 +1192,9 @@ void main(){int z8=int(position.z),L=z8&3,first=(L==0?0:rows[L-1])*${N},n=gl_Ins
 #if defined(CORE) && defined(HOLD)
  vOwn=texelFetch(k1,ij,0).y;
 #endif
+#ifdef WASH
+ vSheer=L==0?1.:L==1?.1+.5*smoothstep(.35,.9,room.x):.7;   // quiet places are left to the broad washes
+#endif
  // Later strokes are nearer. The visible paint sits half a step in front of its own core, so it is never hidden by it.
  float order=float(n)+1.;
 #ifndef CORE
@@ -1126,6 +1214,9 @@ vec4 unbytes(uint c){return vec4(c&255u,c>>8&255u,c>>16&255u,c>>24)/255.;}
 uniform sampler2D brush,gNear,ldr;uniform vec2 res;uniform float vary;
 #ifdef BY_COLOUR
 uniform float byColour,colourLod;flat in uint vBase;
+#endif
+#ifdef WASH
+flat in float vSheer;
 #endif
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
 void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.y),paint=unpackHalf2x16(vA.z);float life=now.x,spill=now.y;int place=int(paint.y);bool thin=(place&32)>0,held=place>127;place&=31;
@@ -1157,7 +1248,12 @@ void main(){vec2 middle=(unpackUnorm2x16(vA.x)*2.-.5)*res,now=unpackHalf2x16(vA.
 #else
  vec3 c=unpacked(vB.x);
  if(streak>0.)c=mix(c,unpacked(vB.z),b.b);
- c*=(1.+(b.r-.5)*(.16+.2*vary));o0=vec4(c*a,a);o1=vec4(b.g*paint.x*a,0.,0.,a);
+#ifdef WASH
+ a*=abs(vSheer);float height=mix(.5,b.g,min(paint.x*1.5,1.)*(vSheer<1.?.5:1.));   // how much pigment, not how thick it is
+#else
+ c*=(1.+(b.r-.5)*(.16+.2*vary));float height=b.g*paint.x;
+#endif
+ o0=vec4(c*a,a);o1=vec4(height*a,0.,0.,a);
 #endif
 }`,
     {
@@ -1820,7 +1916,9 @@ export class Painter {
       });
     }
     const fin = (rt: Target) =>
-      this.run(this.m.mFinish, target, {
+      this.run(p.wash > 0 ? this.m.mPaper : this.m.mFinish, target, {
+        ground: hex(p.ground),
+        margin: p.margin,
         col: rt.textures[0],
         hgt: rt.textures[1],
         ldr,
@@ -1859,18 +1957,18 @@ export class Painter {
       coverage = p.coverage * this.thinner,
       { size: s, keep } = this.fitPool(Math.max(0.6, size), coverage, unit),
       rows = this.rows.slice(1);
-    const real = p.real > 0 && this.marks ? 1 : 0;
+    const real = p.wash > 0 ? 2 : p.real > 0 && this.marks ? 1 : 0;
     if (this.brushed[0] !== p.dry || this.brushed[1] !== p.square || this.brushed[2] !== real) {
       const { dry, square } = p;
-      if (real) this.run(this.m.mMarks, this.brush, { marks: this.marks, dry, square });
+      if (real > 1) this.run(this.m.mWash, this.brush);
+      else if (real) this.run(this.m.mMarks, this.brush, { marks: this.marks, dry, square });
       else this.run(this.m.mBrush, this.brush, { dry, square });
       this.brushed = [dry, square, real];
     }
     this.timer?.mark('Update strokes');
     const widthPx = 36 * s * unit,
       lengthPx = 92 * s * p.length * unit,
-      spacing = new THREE.Vector4(...SPACING).multiplyScalar(s * unit),
-      hex = (c: number) => new THREE.Color().setHex(c, THREE.LinearSRGBColorSpace); // display colours, as in the picture
+      spacing = new THREE.Vector4(...SPACING).multiplyScalar(s * unit);
     const [cur, nxt] = this.state;
     this.run(this.m.mNear, this.near, surf);
     this.set(this.mCount, {
@@ -1976,22 +2074,25 @@ export class Painter {
       ldr,
       ground: hex(p.ground),
       bare: p.bare,
+      wash: p.wash > 0,
       progress: this.progress,
       res: surf.res,
     });
     // Only pictures without object ids need strokes to stop at a change of colour, so scenes do not pay for it.
     // The core has to know what else stops a stroke, but only in styles that hold their edges.
     const given = byColour > 0,
-      holds = p.hold > 0;
-    if (given !== 'BY_COLOUR' in this.mStroke.defines || holds !== 'HOLD' in this.mStroke.defines) {
-      const on = { ...(given && { BY_COLOUR: '' }), ...(holds && { HOLD: '' }) };
+      holds = p.hold > 0,
+      washes = p.wash > 0,
+      { defines } = this.mStroke;
+    if (given !== 'BY_COLOUR' in defines || holds !== 'HOLD' in defines || washes !== 'WASH' in defines) {
+      const on = { ...(given && { BY_COLOUR: '' }), ...(holds && { HOLD: '' }), ...(washes && { WASH: '' }) };
       this.mStroke.defines = on;
       this.mCore.defines = { ...on, CORE: '' };
       this.mStroke.needsUpdate = this.mCore.needsUpdate = true;
     }
     this.bend((lengthPx * SIZES[0]) / unit);
     this.lines.forEach((o, i) => (o.visible = p.line > 0 || (p.accent > 0 && i === 0))); // accents are fine strokes
-    this.cores.forEach((o, layer) => (o.visible = layer < this.skipHidden));
+    this.cores.forEach((o, layer) => (o.visible = layer < (washes ? Math.min(1, this.skipHidden) : this.skipHidden)));
     this.set(this.mStroke, {
       ...look,
       k0: this.dressed.textures[0],

@@ -306,6 +306,8 @@ function brush(k: Marks, p: Palette): BrushStyle {
     streak: (1 - drawn) * (0.1 + 0.35 * seen),
     impasto: (1 - drawn) * (0.35 + 0.4 * seen),
     accent: 0.5 * (1 - drawn),
+    wash: 0,
+    margin: 0,
   };
 }
 

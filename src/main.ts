@@ -18,7 +18,7 @@ import './style.css';
 type SceneName = 'tabletop' | 'valley' | 'dancers' | 'garden' | 'glass' | 'campfire' | 'studio';
 type SliderKey =
   | ('size' | 'length' | 'swirl' | 'relief' | 'vary' | 'variety' | 'loose' | 'coverage' | 'repaint')
-  | ('mass' | 'tint' | 'broken' | 'line' | 'lost')
+  | ('mass' | 'tint' | 'broken' | 'line' | 'lost' | 'margin')
   | ('calm' | 'streak' | 'impasto' | 'accent');
 type Synced<T extends HTMLElement> = T & { sync(): void };
 
@@ -70,6 +70,7 @@ const SLIDERS: [SliderKey, string, number, number][] = [
   ['broken', 'Broken color', 0, 2],
   ['line', 'Outlines', 0, 1],
   ['lost', 'Lost edges', 0, 1],
+  ['margin', 'Paper edge (watercolor)', 0, 60],
   ['calm', 'Calm background', 0, 1],
   ['streak', 'Streaked color', 0, 1],
   ['impasto', 'Heavy lights', 0, 1],
@@ -669,6 +670,7 @@ function start(): void {
           one('dancers', 'Blocks'),
           one('dancers', 'Contour'),
           one('dancers', 'Lamplit'),
+          one('dancers', 'Watercolor'),
           // What brush marks cut from scans cost, against made-up ones.
           one('dancers', 'Dabs', 'made-up brush marks', () => (painter.p.real = 0)),
           one('dancers', 'Swirl', 'made-up brush marks', () => (painter.p.real = 0)),
