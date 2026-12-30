@@ -26,7 +26,7 @@ const { values: arg } = parseArgs({
       width: { type: 'string', default: '640' },
       height: { type: 'string', default: '360' },
       click: { type: 'string', default: '' }, // what to click first, as a CSS selector
-      set: { type: 'string', default: '' }, // saved settings, as JSON
+      set: { type: 'string', default: '' }, // saved settings, as JSON. A style that changes colors, such as Watercolor, fails the color limit: look at the pictures
       whole: { type: 'boolean', default: false }, // paint the whole page, not its canvas
       webgpu: { type: 'boolean', default: false }, // without a GPU, WebGPU runs but its canvas stays empty
     },
@@ -208,9 +208,9 @@ async function check(name) {
       return p;
     };
     let p = await popup();
+    if (arg.set) await worker.evaluate((set) => chrome.storage.local.set(set), { [['whole', 'busy'].includes(name) || arg.whole ? 'page-look' : `look:${new URL(address).host}`]: JSON.parse(arg.set) });
     if (['whole', 'busy'].includes(name) || arg.whole) return { name, ...(await tryWhole(tab, blank, p, popup, name)), problems: [...problems] };
     const before = await p.textContent('#say');
-    if (arg.set) await worker.evaluate((set) => chrome.storage.local.set(set), { [`look:${new URL(address).host}`]: JSON.parse(arg.set) });
     await Promise.all([tab.waitForEvent('load', { timeout: 180_000 }), p.click('#main')]);
     await tab.bringToFront();
     if (arg.click) await tab.click(arg.click, { timeout: 180_000 });
