@@ -1064,6 +1064,29 @@ Frame time from the button on `/jungle.html`, which timed both ways in one run. 
 - The game alone uses 15.9 of the 16.7 ms that 60 fps allows. Even free painting would only just reach it on "high".
 - The page's JavaScript takes 3.0 ms for the game and 5.1 painted (2.9 and 4.9 on "low"). Part of that runs while the GPU is busy, so it does not simply add up.
 
+## Real brush marks
+
+29 December 2026. Strokes were cut from shapes made of noise. They now come from 16 scanned strokes of black paint, painted by hand on paper (400 dpi, MIT license, see `public/brushes/CREDITS.md`). The idea is from RealBrush (Lu et al. 2013). `real` at 0 brings the made-up ones back.
+
+- **How.** `tools/brush-marks.mjs` finds the 39 strokes on two sheets, fits a curve through the middle of each, and straightens it. It keeps where there is paint, and the bristles: how much more light each ridge catches than the paint around it. `dry` and `square` still work on top, so styles keep their character.
+- **Not measured height.** A scan shows which ridges glint, not how high they are. Height is that brightness, plus paint gathered along the sides, which is still a rule and not in the scan.
+- **What it changes.** Broad strokes gain most: ends are slanted or ragged instead of square, and the ridges run together and apart along the way. Walls, water, tables and curtains look like laid paint, where Knife and Blocks used to look like bricks. On small shapes, strokes are only a few pixels wide and look the same.
+- **Tried and dropped:** the ridges as scanned. Most are finer than a painted stroke has pixels, and a few glint far more than the rest, so strokes came out flat. Now the finest grain is evened out and brightness is spread evenly from dark to light.
+- **Tried and dropped:** rounding the corners as much as for made-up marks. Dabs then looked like fish scales.
+
+`tools/capture.mjs`, 480 x 270, scene and camera moving. "Before" is `real=0`, run together.
+
+| Scene | Bare canvas, before / after | Layers, before / after | Follows, before / after | Slide, before / after | Usual slip, before / after |
+|---|---|---|---|---|---|
+| Ballroom, Dabs | 0.3 / 0.2% | 18.1 / 20.3 | 0.50 / 0.49 | 0.08 / 0.09 | 1.6 / 1.7° |
+| Valley, Dabs | 0.3 / 0.2% | 18.1 / 20.1 | 0.55 / 0.53 | 0.02 / 0.01 | 2.0 / 2.0° |
+| Portrait, Dabs | 0.1 / 0.0% | 18.3 / 20.8 | 0.52 / 0.51 | 0.02 / 0.02 | not measured |
+| Ballroom, Dry | 0.1 / 0.1% | 27.0 / 31.0 | 0.41 / 0.41 | 0.03 / 0.03 | 1.6 / 1.6° |
+| Ballroom, Blocks | 0.3 / 0.3% | 11.8 / 12.6 | 0.54 / 0.53 | 0.05 / 0.05 | 1.6 / 1.6° |
+
+- **Frame time has not been measured on a real GPU.** On a CPU renderer, Ballroom at 640 x 360, a frame takes 8% less time in Dabs, 18% less in Swirl, 20% less in Contour and 2% less in Dabs at size 0.6. The marks fill more of their shape, so more buried paint is skipped, though there is 7-15% more paint on each pixel. The speed test on the lab page times both kinds in Dabs and Swirl.
+- The package grows from 57 to 243 KB compressed, nearly all of it the scans.
+
 ## Ideas, not yet tried
 
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.
@@ -1072,5 +1095,6 @@ Frame time from the button on `/jungle.html`, which timed both ways in one run. 
 
 - Meier 1996, strokes attached to 3D surfaces: https://www.cs.princeton.edu/courses/archive/fall00/cs597b/papers/meier96.pdf
 - Lu et al. 2010, strokes carried by image motion: https://gfx.cs.princeton.edu/pubs/Lu_2010_IPS/lu_2010_ips.pdf
+- Lu et al. 2013, RealBrush, painting with scanned strokes: https://pixl.cs.princeton.edu/pubs/Lu_2013_RPW/Lu_2013_RPW.pdf
 - Anisotropic Kuwahara filter, 2009: https://diglib.eg.org/handle/10.2312/CGF.v28i7pp1955-1963
 

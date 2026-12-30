@@ -53,6 +53,8 @@ const PAINTINGS = {
 type PaintingName = keyof typeof PAINTINGS;
 /** Small pictures for the menu, in public/thumbs. */
 const thumb = (k: string) => `/thumbs/${k}.jpg`;
+/** What strokes are cut from. */
+const MARKS = { real: 'Real marks', drawn: 'Made-up marks' };
 const SLIDERS: [SliderKey, string, number, number][] = [
   ['size', 'Brush size', 0.6, 2.5],
   ['length', 'Stroke length', 0.4, 2.6],
@@ -80,6 +82,7 @@ const st: {
   /** The painting being followed, or '' for an ordinary style. */
   like: string;
   quality: QualityName;
+  marks: keyof typeof MARKS;
   split: number;
   drift: boolean;
   play: boolean;
@@ -89,6 +92,7 @@ const st: {
   style: 'Dabs',
   like: '',
   quality: 'auto',
+  marks: 'real',
   split: 0.5,
   drift: !matchMedia('(prefers-reduced-motion:reduce)').matches,
   play: true,
@@ -306,7 +310,7 @@ function start(): void {
     st.style = k;
     st.like = '';
     painter.palette = null;
-    Object.assign(painter.p, STYLES[k], { repaint: 0 });
+    Object.assign(painter.p, STYLES[k], { repaint: 0, real: +(st.marks === 'real') });
   };
   const known = new Map<PaintingName, Promise<Study>>();
   function painting(k: PaintingName): Promise<Study> {
@@ -320,7 +324,7 @@ function start(): void {
   }
   function paintLike({ style, palette }: Study, like: string) {
     st.like = like;
-    Object.assign(painter.p, style, { repaint: 0 });
+    Object.assign(painter.p, style, { repaint: 0, real: +(st.marks === 'real') });
     painter.palette = palette;
     painter.repaint();
     auto.reset();
@@ -372,6 +376,15 @@ function start(): void {
     },
   );
   document.addEventListener('visibilitychange', () => auto.reset());
+  buttons(
+    'marks',
+    MARKS,
+    () => st.marks,
+    (k) => {
+      st.marks = k;
+      painter.p.real = +(k === 'real');
+    },
+  );
   $('sliders').replaceChildren(
     ...SLIDERS.map(([k, n, lo, hi]) => {
       const l = document.createElement('label');
@@ -656,6 +669,9 @@ function start(): void {
           one('dancers', 'Blocks'),
           one('dancers', 'Contour'),
           one('dancers', 'Lamplit'),
+          // What brush marks cut from scans cost, against made-up ones.
+          one('dancers', 'Dabs', 'made-up brush marks', () => (painter.p.real = 0)),
+          one('dancers', 'Swirl', 'made-up brush marks', () => (painter.p.real = 0)),
           one('garden', 'Dabs'),
           one('glass', 'Dabs'),
           one('campfire', 'Dabs'),

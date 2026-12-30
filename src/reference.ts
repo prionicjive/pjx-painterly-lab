@@ -285,6 +285,7 @@ function brush(k: Marks, p: Palette): BrushStyle {
     ground: display([p.mean[0] * (0.85 + 0.2 * drawn), p.mean[1] * 1.3, p.mean[2] * 1.3]),
     loose: 3 + 3 * seen,
     coverage: 1,
+    real: 1,
     variety: 0.5 * (1 - drawn),
     mass: 0.75 * drawn,
     lift: 0,
