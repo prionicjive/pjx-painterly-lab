@@ -13,14 +13,14 @@ async function ask<T>(func: () => T): Promise<NonNullable<T>[]> {
   return found.map((f) => f.result as T).filter((x): x is NonNullable<T> => x != null);
 }
 
-if (!own || !tab?.id) say('Open a page with a game or 3D scene first.');
+if (!own || !tab?.id) say('Open a web page first.');
 else {
   const host = new URL(tab.url!).host,
     on = host in (await sites()),
     main = $('main');
   $('host').textContent = host;
   main.hidden = false;
-  main.textContent = on ? 'Stop painting this site' : 'Paint this site';
+  main.textContent = on ? 'Stop painting games on this site' : 'Paint games on this site';
   if (on) {
     const all = await ask(() => (globalThis as unknown as { pjxPainterly?: { status(): Status } }).pjxPainterly?.status() ?? null),
       rank: Status['state'][] = ['painting', 'original', 'failed', 'loading', 'waiting'],
@@ -47,6 +47,14 @@ else {
   // Games often sit in a frame from another address, as on itch.io. Chrome has to allow those too.
   const frames = (await ask(() => [...document.querySelectorAll('iframe')].map((f) => f.src))).flat(),
     patterns = [...new Set([own, ...frames.map(pattern).filter((p) => p !== null)])];
+  const page = $('page'),
+    whole = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => 'pjxPage' in globalThis }).catch(() => []))[0]?.result;
+  page.hidden = false;
+  if (whole) page.textContent = 'Stop painting the whole page';
+  page.onclick = async () => {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id! }, files: ['painter-page.js'] }).catch((e: Error) => say(e.message));
+    close();
+  };
   main.onclick = async () => {
     if (on) {
       await turnOff(host);

@@ -6,7 +6,7 @@
 // Each page is turned on through the popup, as a person would. Chrome's own question for access cannot be answered from a script,
 // so the copy that is tried here has that access from the start. For each page it checks that the picture is painted, that its
 // colors stay close to the page's own, that Alt+O brings the original back, and that the page and its console show no errors.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -27,6 +27,7 @@ const { values: arg } = parseArgs({
       height: { type: 'string', default: '360' },
       click: { type: 'string', default: '' }, // what to click first, as a CSS selector
       set: { type: 'string', default: '' }, // saved settings, as JSON
+      whole: { type: 'boolean', default: false }, // paint the whole page, not its canvas
       webgpu: { type: 'boolean', default: false }, // without a GPU, WebGPU runs but its canvas stays empty
     },
   }),
@@ -101,6 +102,12 @@ const PAGES = {
    const off = c.transferControlToOffscreen(); w.postMessage(off, [off]);`),
   // With a picture from another site, which nobody may read back.
   tainted: flat(`const g = c.getContext('2d'), i = new Image(); i.onload = () => { ${AGAIN.replace('draw(g', 'g.drawImage(i, 0, 0); draw(g')} }; i.src = 'http://127.0.0.1:' + location.port + '/dot.svg';`),
+  // An ordinary page, for "Paint this whole page".
+  whole: `<!doctype html><meta charset="utf-8"><title>News</title><style>body{margin:0;font:17px/1.45 Georgia,serif}header{position:fixed;inset:0 0 auto;z-index:9;background:#0a6b52;color:#fff;font:bold 30px sans-serif;padding:10px 24px}
+    main{padding:76px 24px;display:grid;grid-template-columns:2fr 1fr 1fr;gap:22px}h1{font-size:46px;line-height:1.05;margin:0 0 10px}h2{font-size:22px;line-height:1.15;margin:8px 0}img{width:100%;height:190px;object-fit:cover}article:first-child{grid-row:span 2}article:first-child img{height:330px}a{color:#0a5b8a}</style>
+    <header>The Daily Test</header><main>${['Storm clears as harbor reopens to small boats', 'Bakers count on a warm spring', 'City plants its thousandth tree', 'A quiet win for the night buses', 'What the river gave back', 'Five soups for a cold week', 'The clock tower is right again', 'Old maps, new walks', 'Library stays open late']
+      .map((t, i) => `<article><img src="/pictures/${i}"><h${i ? 2 : 1}><a href="#story${i}">${t}</a></h${i ? 2 : 1}><p>Neighbors met on Tuesday to talk it over, and most went home content. The rest stayed for tea, a second vote and a long look at the plans.</p></article>`)
+      .join('')}</main>`,
   frame: null, // the first page, in a frame from another address
 };
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.glb': 'model/gltf-binary' };
@@ -112,6 +119,10 @@ const server = createServer((req, res) => {
   try {
     if (!arg.serve && path === '/code.js')
       return send('text/javascript', `import * as THREE from '/npm/${url.searchParams.get('three')}/build/three.module.js';\n${SCENE}\n${url.searchParams.get('code')}`);
+    if (path.startsWith('/pictures/')) {
+      const all = readdirSync(join(root, 'public/paintings')).filter((f) => f.endsWith('.jpg'));
+      return send('image/jpeg', readFileSync(join(root, 'public/paintings', all[+path.slice(10) % all.length])));
+    }
     if (path === '/dot.svg') return send('image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
     const name = path.slice(1);
     if (!arg.serve && name === 'frame')
@@ -164,7 +175,7 @@ async function check(name) {
       channel: 'chromium',
       headless: true,
       viewport: { width: +arg.width, height: +arg.height },
-      args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...(arg.webgpu ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : [])],
+      args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--auto-accept-this-tab-capture', ...(arg.webgpu ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : [])],
     }),
     problems = new Set(),
     wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
@@ -194,6 +205,7 @@ async function check(name) {
       return p;
     };
     let p = await popup();
+    if (name === 'whole' || arg.whole) return { name, ...(await tryWhole(tab, blank, p, popup, name)), problems: [...problems] };
     const before = await p.textContent('#say');
     if (arg.set) await worker.evaluate((set) => chrome.storage.local.set(set), { [`look:${new URL(address).host}`]: JSON.parse(arg.set) });
     await Promise.all([tab.waitForEvent('load', { timeout: 180_000 }), p.click('#main')]);
@@ -268,6 +280,39 @@ async function tryControls(tab, popup, state) {
   const q = await popup();
   await Promise.all([tab.waitForEvent('load'), q.click('#main')]);
   return (await tab.evaluate(() => 'pjxPainterly' in globalThis)) ? 'still there after turning the site off' : 'work';
+}
+
+/** The whole page is painted, follows as it scrolls, lets clicks through, and is left as it was. */
+async function tryWhole(tab, blank, p, popup, name) {
+  const wait = (s) => new Promise((r) => setTimeout(r, s * 1000)),
+    shot = (what) => tab.screenshot({ path: join(arg.out, `${name}-${what}.png`), timeout: 180_000 }),
+    off = (a, b) => a.cells.reduce((s, v, i) => s + Math.abs(v - b.cells[i]), 0) / a.cells.length,
+    style = () => tab.evaluate(() => document.documentElement.getAttribute('style')),
+    before = await measure(blank, await shot('original')),
+    was = await style();
+  await p.click('#page');
+  await tab.bringToFront();
+  await wait(1);
+  const asks = tab.getByRole('button', { name: 'Click here to paint this page' }),
+    asked = await asks.isVisible().catch(() => false);
+  if (asked) await asks.click();
+  await tab.getByLabel('Style').waitFor({ timeout: 60_000 });
+  await wait(+arg.seconds);
+  const painted = await measure(blank, await shot('painted'));
+  await tab.evaluate(() => scrollTo(0, 500));
+  await wait(+arg.seconds);
+  const scrolled = await measure(blank, await shot('scrolled'));
+  if (!arg.url && !arg.serve) await tab.getByRole('link', { name: 'Five soups' }).click({ timeout: 60_000 });
+  const clicked = new URL(tab.url()).hash;
+  await tab.evaluate(() => scrollTo(0, 500));
+  const q = await popup();
+  await q.click('#page');
+  await tab.bringToFront();
+  await wait(1);
+  const plain = await measure(blank, await shot('scrolled-original')),
+    left = await tab.evaluate(() => document.querySelectorAll('pjx-painting').length),
+    result = { asked, off: [off(before, painted), off(plain, scrolled)].map((v) => +v.toFixed(1)), rough: [before, painted].map((m) => +m.rough.toFixed(1)), clicked, left, style: [was, await style()].map((v) => v ?? '') };
+  return { ok: result.off.every((v) => v < 20) && result.off[0] > 1 && clicked === '#story5' && !left && result.style[0] === result.style[1], ...result };
 }
 
 const names = arg.url || arg.serve ? ['page'] : arg.only ? arg.only.split(',') : Object.keys(PAGES);

@@ -4,8 +4,8 @@
 import type * as THREE from 'three';
 import type { Painterly, PaintSettings, QualityName, STYLES, StyleName } from '../../src/index.js';
 import { Canvases } from './canvases.js';
-import { IN, OUT, PICTURE, type FromPage, type Settings, type Status } from './messages.js';
-import { OTHER, Panel } from './panel.js';
+import { FILL, IN, OUT, PICTURE, type FromPage, type Settings, type Status } from './messages.js';
+import { OTHER, Panel, shortcuts } from './panel.js';
 import type { Cover } from './picture.js';
 
 type Renderer = THREE.WebGLRenderer;
@@ -28,10 +28,8 @@ export interface Page {
   show(): void;
 }
 
-/** A page that has stopped drawing gets this many more milliseconds of painting, to fill the canvas. */
-const FILL = 3000,
-  /** The oldest three.js that was tried and works, as in 128 for 0.128. */
-  OLDEST = 128,
+/** The oldest three.js that was tried and works, as in 128 for 0.128. */
+const OLDEST = 128,
   /** After this many errors in a row, leave the page alone. */
   ENOUGH = 3,
   /** A canvas without a three.js scene has to be this large, in pixels of the page, or it is probably decoration. */
@@ -305,20 +303,7 @@ document.addEventListener(IN, (e) => {
   if (saved) Object.assign(settings, saved);
 });
 
-// Alt+P hides or shows the controls, and Alt+O switches between the painting and the original. By place, not by letter, because
-// on a Mac Alt turns them into other letters.
-window.addEventListener(
-  'keydown',
-  (e) => {
-    if (!panel || !e.altKey || e.ctrlKey || e.metaKey || e.repeat || (e.code !== 'KeyP' && e.code !== 'KeyO')) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (e.code === 'KeyO') change({ painted: !settings.painted });
-    else toggle(!settings.panel);
-    panel.refresh();
-  },
-  true,
-);
+shortcuts(settings, () => panel, change, toggle);
 function toggle(on: boolean): void {
   if (on) document.exitPointerLock(); // or there is no mouse to use them with
   change({ panel: on });

@@ -45,6 +45,7 @@ select option { background: #17130f; }
 button:hover { background: #ffffff26; }
 :focus-visible { outline: 2px solid #e08a4a; outline-offset: 1px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.wide { width: 100%; margin-top: 6px; }
 .pair button[aria-pressed=true] { background: #b5482e; border-color: #b5482e; }
 summary { margin-top: 11px; cursor: pointer; }
 small { display: block; margin-top: 9px; opacity: .7; font-size: 12px; }
@@ -69,7 +70,7 @@ export class Panel {
   constructor(
     private readonly settings: Settings,
     private readonly styles: Record<string, Partial<PaintSettings>>,
-    private readonly act: { change(what: Partial<Settings>): void; blank(): void },
+    private readonly act: { change(what: Partial<Settings>): void; blank(): void; stop?(): void },
   ) {
     const root = this.host.attachShadow({ mode: 'open' }),
       sheet = new CSSStyleSheet();
@@ -81,7 +82,12 @@ export class Panel {
     // What happens on the controls is not for the game.
     for (const type of ['pointerdown', 'pointerup', 'pointermove', 'mousedown', 'mouseup', 'mousemove', 'click', 'dblclick', 'contextmenu', 'wheel', 'touchstart', 'touchmove', 'touchend', 'keydown', 'keyup', 'keypress'])
       this.host.addEventListener(type, (e) => e.stopPropagation());
-    document.addEventListener('fullscreenchange', () => this.lift());
+    document.addEventListener('fullscreenchange', this.lift);
+  }
+
+  remove(): void {
+    document.removeEventListener('fullscreenchange', this.lift);
+    this.host.remove();
   }
 
   private build(): void {
@@ -101,6 +107,8 @@ export class Panel {
     this.drag(top);
     const blank = make('button', { textContent: 'Paint it again' }),
       reset = make('button', { textContent: 'Reset sliders' });
+    const stop = make('button', { textContent: 'Stop painting this page', className: 'wide' });
+    stop.onclick = () => act.stop?.();
     blank.onclick = () => act.blank();
     reset.onclick = () => this.set({ tweaks: {} });
     box.append(
@@ -111,6 +119,7 @@ export class Panel {
       this.pick('Quality', QUALITY, 'quality'),
       make('details', {}, make('summary', { textContent: 'More' }), ...MORE.map((s) => this.slider(...s))),
       make('div', { className: 'pair' }, blank, reset),
+      ...(act.stop ? [stop] : []),
       this.now,
       make('small', { textContent: /Mac/.test(navigator.platform) ? '⌥P hides this. ⌥O shows the original.' : 'Alt+P hides this. Alt+O shows the original.' }),
     );
@@ -173,13 +182,13 @@ export class Panel {
     if (on) this.lift();
   }
   /** On top of everything, also of a game that fills the screen. */
-  private lift(): void {
+  private readonly lift = (): void => {
     const { host } = this;
     if (host.hidden || !host.isConnected) return;
     host.popover = 'manual';
     if (host.matches(':popover-open')) host.hidePopover();
     host.showPopover();
-  }
+  };
 
   /** Once per frame. `drew`: the page drew a new picture. */
   tick(ms: number, drew: boolean, painterly: Painterly): void {
@@ -190,6 +199,23 @@ export class Panel {
     this.now.textContent = this.frames ? `${fps} frames a second, quality ${painterly.level} of 5` : 'The page is standing still.';
     this.time = this.frames = 0;
   }
+}
+
+/**
+ * Alt+P hides or shows the controls, and Alt+O switches between the painting and the original. By place, not by letter, because on
+ * a Mac Alt turns them into other letters. Returns a function that ends it.
+ */
+export function shortcuts(settings: Settings, panel: () => Panel | null, change: (what: Partial<Settings>) => void, toggle: (on: boolean) => void): () => void {
+  const pressed = (e: KeyboardEvent) => {
+    if (!panel() || !e.altKey || e.ctrlKey || e.metaKey || e.repeat || (e.code !== 'KeyP' && e.code !== 'KeyO')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.code === 'KeyO') change({ painted: !settings.painted });
+    else toggle(!settings.panel);
+    panel()!.refresh();
+  };
+  window.addEventListener('keydown', pressed, true);
+  return () => window.removeEventListener('keydown', pressed, true);
 }
 
 /** Settings that no style sets. */
