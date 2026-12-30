@@ -1181,7 +1181,7 @@ What is not known:
 - **Chrome has to ask.** An extension can film a tab without a question (`tabCapture`), but that kind of film cannot be limited to an element, so it would show the painting.
 - **Text.** At brush size 0.6, the default here, headlines can be read and body text cannot.
 - **Looked at** in stills in Chromium without a GPU: a made-up news page, before and after scrolling, with a link clicked through the paint, and a dark page with no background of its own. The page is left as it was afterwards.
-- **Real sites.** It works on news.google.com (Taylor, 29 December). On huffpost.com the popup came up without working buttons. The likely cause, reproduced on a made-up page: the popup waited for every frame on the page, and one that never finishes loading, as ads can do, held it up. The popup no longer waits. huffpost.com itself has not been tried since.
+- **Real sites.** It works on news.google.com (Taylor, 29 December). On huffpost.com the popup came up without working buttons. The likely cause, reproduced on a made-up page: the popup waited for every frame on the page, and one that never finishes loading, as ads can do, held it up. The popup no longer waits. With that, huffpost.com is painted too, in Chromium without a GPU and with its ads and photos blocked.
 - **Not known:** how it feels while scrolling, and frame time. The painting is always a little behind the page, because the film has to arrive first. Painting a shared screen took 22.5 ms on the M5 laptop before the search for motion got cheaper.
 - A page's own full-screen dialogs open above the painting and stay unpainted. A site can forbid being filmed.
 
