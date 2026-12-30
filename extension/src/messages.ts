@@ -2,6 +2,11 @@
 export const OUT = 'pjx-painterly-out',
   IN = 'pjx-painterly-in';
 
+/** Once nothing moves, go on painting for this many milliseconds, to fill the canvas. */
+export const FILL = 3000;
+/** Where the settings for whole pages are kept, the same for all sites. */
+export const PAGE_LOOK = 'page-look';
+
 /** Not a version of three.js. */
 export const PICTURE = 0;
 

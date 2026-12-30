@@ -1173,6 +1173,18 @@ What is not known:
 - How steadily it holds was not measured again. Nothing changed in how a picture is painted, so "Steadier paint from a finished picture" should apply: about as good as a scene when the camera turns, weaker when it walks.
 - **Frame time has not been measured.** On top of painting it copies the game's picture between two WebGL contexts.
 
+## Whole pages
+
+29 December 2026, evening. The extension can paint any page, such as a newspaper: Chrome films the tab, and the painting covers it while clicks and scrolling go through.
+
+- **It does not film itself.** Chrome's Element Capture films one element and leaves out what is not in it. Here that is the whole `<html>` element, and the painting is a popover, which browsers draw in a layer outside of it. Filming `<body>` works less well: the page's background goes missing, and on pages where the body is only as tall as the window, it goes missing after scrolling.
+- **Chrome has to ask.** An extension can film a tab without a question (`tabCapture`), but that kind of film cannot be limited to an element, so it would show the painting.
+- **Text.** At brush size 0.6, the default here, headlines can be read and body text cannot.
+- **Looked at** in stills in Chromium without a GPU: a made-up news page, before and after scrolling, with a link clicked through the paint, and a dark page with no background of its own. The page is left as it was afterwards.
+- **Real sites.** It works on news.google.com (Taylor, 29 December). On huffpost.com the popup came up without working buttons. The likely cause, reproduced on a made-up page: the popup waited for every frame on the page, and one that never finishes loading, as ads can do, held it up. The popup no longer waits. With that, huffpost.com is painted too, in Chromium without a GPU and with its ads and photos blocked.
+- **Not known:** how it feels while scrolling, and frame time. The painting is always a little behind the page, because the film has to arrive first. Painting a shared screen took 22.5 ms on the M5 laptop before the search for motion got cheaper.
+- A page's own full-screen dialogs open above the painting and stay unpainted. A site can forbid being filmed.
+
 ## Ideas, not yet tried
 
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.

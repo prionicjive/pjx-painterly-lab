@@ -58,6 +58,7 @@ await Promise.all([
   bundle('hook.ts', 'hook.js'),
   bundle('popup.ts', 'popup.js', { format: 'es' }),
   bundle('picture.ts', 'painter-picture.js', { three: 'three' }),
+  bundle('page.ts', 'painter-page.js', { three: 'three' }),
   ...PAINTERS.map((p) => bundle('painter.ts', `painter-${p.three}.js`, { three: p.name })),
 ]);
 for (const f of ['manifest.json', 'popup.html']) copyFileSync(join(from, f), join(out, f));

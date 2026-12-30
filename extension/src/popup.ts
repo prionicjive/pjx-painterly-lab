@@ -7,20 +7,32 @@ const $ = (id: string) => document.getElementById(id) as HTMLButtonElement,
   own = pattern(tab?.url ?? ''),
   say = (text: string) => ($('say').textContent = text);
 
-/** Run a function in every frame of the page that Chrome lets us into. */
+/** Run a function in every frame of the page that Chrome lets us into. Chrome answers only once all frames have, and one that
+ *  never finishes loading, as ads can do, would leave the popup without its buttons. Then the page itself has to do. */
 async function ask<T>(func: () => T): Promise<NonNullable<T>[]> {
-  const found = await chrome.scripting.executeScript({ target: { tabId: tab.id!, allFrames: true }, world: 'MAIN', func }).catch(() => []);
+  const run = (allFrames: boolean) => chrome.scripting.executeScript({ target: { tabId: tab.id!, allFrames }, world: 'MAIN', injectImmediately: true, func }).catch(() => []),
+    late = new Promise<null>((done) => setTimeout(done, 700, null)),
+    found = (await Promise.race([run(true), late])) ?? (await Promise.race([run(false), new Promise<null>((done) => setTimeout(done, 700, null))])) ?? [];
   return found.map((f) => f.result as T).filter((x): x is NonNullable<T> => x != null);
 }
 
-if (!own || !tab?.id) say('Open a page with a game or 3D scene first.');
+if (!own || !tab?.id) say('Open a web page first.');
 else {
   const host = new URL(tab.url!).host,
     on = host in (await sites()),
     main = $('main');
   $('host').textContent = host;
+  // First, because it needs to know nothing about the page.
+  const page = $('page');
+  page.hidden = false;
+  page.onclick = async () => {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id! }, injectImmediately: true, files: ['painter-page.js'] }).then(close, (e: Error) => say(e.message));
+  };
+  void chrome.scripting
+    .executeScript({ target: { tabId: tab.id }, injectImmediately: true, func: () => 'pjxPage' in globalThis })
+    .then(([whole]) => whole?.result && (page.textContent = 'Stop painting the whole page'), () => {});
   main.hidden = false;
-  main.textContent = on ? 'Stop painting this site' : 'Paint this site';
+  main.textContent = on ? 'Stop painting games on this site' : 'Paint games on this site';
   if (on) {
     const all = await ask(() => (globalThis as unknown as { pjxPainterly?: { status(): Status } }).pjxPainterly?.status() ?? null),
       rank: Status['state'][] = ['painting', 'original', 'failed', 'loading', 'waiting'],
