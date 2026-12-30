@@ -200,6 +200,22 @@ export class Painterly {
       if (this.blind || this.steps?.again()) this.cover(seconds ?? ms / 1000, false);
     });
   }
+
+  /**
+   * Paint a finished picture that three.js did not draw, such as a video or another canvas, and fill the canvas with it. There is no
+   * scene to hold on to, so paint is less steady as things move. `picture` must hold display colors, so leave its `colorSpace` alone.
+   * `fresh` is false if it is the same as last time, and `under` is what shows through it, if its colors are multiplied by its alpha.
+   */
+  paintPicture(picture: THREE.Texture, { fresh = true, under, seconds }: { fresh?: boolean; under?: THREE.Vector3; seconds?: number } = {}): void {
+    const { painter, renderer } = this,
+      ms = this.begin(null);
+    if (!ms) return;
+    if (!this.blind) this.start(true);
+    this.keeping(() => {
+      this.reader ??= new FrameReader(renderer);
+      painter.paintFrame(this.reader.read({ picture, fresh, under }, painter.w, painter.h), seconds ?? ms / 1000);
+    });
+  }
   /** The page may have a render target in use between its frames. */
   private keeping(what: () => void): void {
     const { renderer: r } = this,

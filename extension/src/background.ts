@@ -1,4 +1,5 @@
 // Gives a page the painter that fits its version of three.js, and finishes turning a site on.
+import { PICTURE } from './messages.js';
 import { register, turnOn, type Pending } from './sites.js';
 
 /** Set by tools/build-extension.mjs: the versions of three.js that the painter was built with, as in 180 for 0.180, and from
@@ -13,7 +14,7 @@ chrome.runtime.onMessage.addListener((message: { painter?: number; allowed?: boo
   void chrome.scripting.executeScript({
     target: { tabId: tab.id, frameIds: [frameId ?? 0] },
     world: 'MAIN',
-    files: [`painter-${fitting(message.painter)}.js`],
+    files: [message.painter === PICTURE ? 'painter-picture.js' : `painter-${fitting(message.painter)}.js`],
   });
 });
 

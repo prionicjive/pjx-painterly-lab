@@ -27,6 +27,7 @@ const { values: arg } = parseArgs({
       height: { type: 'string', default: '360' },
       click: { type: 'string', default: '' }, // what to click first, as a CSS selector
       set: { type: 'string', default: '' }, // saved settings, as JSON
+      webgpu: { type: 'boolean', default: false }, // without a GPU, WebGPU runs but its canvas stays empty
     },
   }),
   root = join(dirname(fileURLToPath(import.meta.url)), '..'),
@@ -60,6 +61,17 @@ const LOOP = 'r.setAnimationLoop(() => { step(); r.render(scene, camera); });',
   page = (three, code, head = '') =>
     `<!doctype html><meta charset="utf-8"><title>Test</title>${head}<style>body{margin:0;overflow:hidden}canvas{display:block}</style><body>` +
     (three ? `<script type="module" src="/code.js?three=${three}&code=${encodeURIComponent(code)}"></script>` : code);
+// Pages without three.js. Boxes that move over a sky.
+const BOXES = `const draw = (g, w, h, t) => {
+  g.fillStyle = '#7fb2e5'; g.fillRect(0, 0, w, h); g.fillStyle = '#4c7a35'; g.fillRect(0, h * 0.6, w, h * 0.4);
+  ['#c8452a', '#e8c53a', '#5a3b8c', '#f2efe6'].forEach((c, i) => { g.fillStyle = c; g.fillRect(w * (0.08 + i * 0.16) + Math.sin(t + i) * 12, h * 0.4, w * 0.1, h * 0.35); });
+};`,
+  // Boxes from scissored clears, so it needs no shaders. The canvas is cleared by the browser after each frame, as most games have it.
+  GL = `const gl = c.getContext('webgl'); gl.enable(gl.SCISSOR_TEST);
+const g = { set fillStyle(s) { const n = parseInt(s.slice(1), 16); gl.clearColor((n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, 1); },
+  fillRect(x, y, w, h) { gl.scissor(x, c.height - y - h, w, h); gl.clear(gl.COLOR_BUFFER_BIT); } };`,
+  flat = (code, body = '<canvas id="c" width="640" height="360"></canvas>') => page('', `${body}<script>const c = document.getElementById('c');${BOXES}${code}</script>`),
+  AGAIN = 'let t = 0; requestAnimationFrame(function go() { requestAnimationFrame(go); draw(g, c.width, c.height, (t += 0.03)); });';
 const PAGES = {
   'three-170': page('three-170', LOOP),
   'three-180': page('three', LOOP),
@@ -76,6 +88,19 @@ const PAGES = {
   ),
   // Served with security rules that allow nothing but its own files, and no strings where code may hide.
   strict: page('three', LOOP),
+  webgl: flat(GL + AGAIN),
+  // A small canvas, stretched, bordered and turned, in the middle of a page that has scrolled, with a label on top.
+  placed: flat(
+    `const g = c.getContext('2d'); ${AGAIN} scrollTo(0, 150);`,
+    `<div style="height:200px"></div><div style="position:relative;width:420px;height:260px;margin-left:30px;transform:scale(.9)"><canvas id="c" width="320" height="180" style="width:380px;height:214px;border:5px solid #333;border-radius:20px;transform:rotate(3deg)"></canvas>
+     <b id="label" style="position:absolute;left:40px;top:30px;font:30px sans-serif">Score 120</b></div><div style="height:900px"></div>`,
+  ),
+  // Drawn once, before anything could be painted, and see-through over the page's own color.
+  still: flat("const g = c.getContext('2d'); draw(g, 640, 300, 0); g.clearRect(0, 0, 640, 80);").replace('margin:0', 'margin:0;background:#e9d9b0'),
+  worker: flat(`const w = new Worker(URL.createObjectURL(new Blob([\`${BOXES}onmessage = (e) => { const c = e.data, g = c.getContext('2d'); let t = 0; (function go() { requestAnimationFrame(go); draw(g, c.width, c.height, (t += 0.03)); })(); }\`])));
+   const off = c.transferControlToOffscreen(); w.postMessage(off, [off]);`),
+  // With a picture from another site, which nobody may read back.
+  tainted: flat(`const g = c.getContext('2d'), i = new Image(); i.onload = () => { ${AGAIN.replace('draw(g', 'g.drawImage(i, 0, 0); draw(g')} }; i.src = 'http://127.0.0.1:' + location.port + '/dot.svg';`),
   frame: null, // the first page, in a frame from another address
 };
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.glb': 'model/gltf-binary' };
@@ -87,6 +112,7 @@ const server = createServer((req, res) => {
   try {
     if (!arg.serve && path === '/code.js')
       return send('text/javascript', `import * as THREE from '/npm/${url.searchParams.get('three')}/build/three.module.js';\n${SCENE}\n${url.searchParams.get('code')}`);
+    if (path === '/dot.svg') return send('image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
     const name = path.slice(1);
     if (!arg.serve && name === 'frame')
       return send('text/html', page('', `<iframe src="http://127.0.0.1:${port}/three-180" style="border:0;width:100vw;height:100vh"></iframe>`));
@@ -138,7 +164,7 @@ async function check(name) {
       channel: 'chromium',
       headless: true,
       viewport: { width: +arg.width, height: +arg.height },
-      args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+      args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...(arg.webgpu ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : [])],
     }),
     problems = new Set(),
     wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
@@ -182,7 +208,7 @@ async function check(name) {
         return null;
       };
     let state = null;
-    for (let i = 0; i < 240 && !['painting', 'failed', 'webgpu'].includes((state = await status())?.state); i++) await wait(0.5);
+    for (let i = 0; i < 240 && !['painting', 'failed'].includes((state = await status())?.state); i++) await wait(0.5);
     await wait(+arg.seconds);
     state = await status();
     const painted = await tab.screenshot({ path: join(arg.out, `${name}-painted.png`), timeout: 180_000 });
@@ -200,7 +226,7 @@ async function check(name) {
     return {
       name,
       controls,
-      ok: (controls ?? 'work') === 'work' && state?.state === 'painting' && a.rough > b.rough * 1.3 && off < 15 && !problems.size,
+      ok: name === 'tainted' ? state?.state === 'failed' && /another site/.test(state.why) : (controls ?? 'work') === 'work' && state?.state === 'painting' && a.rough > b.rough * (name === 'placed' ? 1.15 : 1.3) && off < 15 && !problems.size,
       ...state,
       off: +off.toFixed(1),
       rough: `${b.rough.toFixed(1)} to ${a.rough.toFixed(1)}`,

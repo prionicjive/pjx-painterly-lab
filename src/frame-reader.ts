@@ -16,6 +16,8 @@ export interface Capture {
   picture: THREE.Texture;
   /** True if `picture` already has the painter's margin round it. Otherwise the edges are mirrored to fill it. */
   margin?: boolean;
+  /** What shows through a see-through picture, in display colors. Its own colors must then be multiplied by its alpha. */
+  under?: THREE.Vector3;
   /** False if this is the same picture as last time, so nothing has moved. */
   fresh?: boolean;
   /** Distance in front of the camera, in the red channel. */
@@ -27,6 +29,7 @@ export interface Capture {
 }
 
 const FAR = 1e4;
+const BLACK = new THREE.Vector3();
 const SEARCHED = 170; // how many pixels high the finest level of the motion search is. At 145, fast turns come out worse
 
 // The move of the view as a whole. Eight numbers describe how any flat surface moves as the camera turns and
@@ -182,8 +185,8 @@ void main(){vec2 m=moved(),q=uv-m/res;float spin=turned(m);
  vec3 X=abs(zl-z)<abs(zr-z)?P-at(l,zl):at(r,zr)-P,Y=abs(zd-z)<abs(zu-z)?P-at(d,zd):at(u,zu)-P,n=normalize(cross(X,Y));
  if(dot(n,P)>0.)n=-n;o0=vec4(P,1.);o1=vec4(n,0.);o2=vec4(P-at(q,z0),spin);}`;
 
-const TAKE = `uniform sampler2D src;uniform bool margin;
-void main(){vec2 q=margin?uv:(uv-.5)*float(${OVER})+.5;q=1.-abs(1.-abs(q));o0=vec4(texture(src,q).rgb,1.);}`;
+const TAKE = `uniform sampler2D src;uniform bool margin;uniform vec3 under;
+void main(){vec2 q=margin?uv:(uv-.5)*float(${OVER})+.5;q=1.-abs(1.-abs(q));vec4 c=texture(src,q);o0=vec4(c.rgb+under*(1.-c.a),1.);}`;
 const KEEP = `uniform sampler2D src;void main(){o0=vec4(texture(src,uv).r);}`;
 
 export class FrameReader {
@@ -206,7 +209,7 @@ export class FrameReader {
   private readonly quad: THREE.Mesh;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private readonly mTake = pass(TAKE, { src: null, margin: false });
+  private readonly mTake = pass(TAKE, { src: null, margin: false, under: new THREE.Vector3() });
   private readonly mKeep = pass(KEEP, { src: null });
   private readonly mAddUp = pass(ADD_UP, {
     firm: null,
@@ -366,7 +369,7 @@ export class FrameReader {
     this.timer?.mark('Read picture');
     if (c.fresh !== false || !this.started) {
       this.pictures.reverse();
-      this.run(this.mTake, this.pictures[0], { src: c.picture, margin: !!c.margin });
+      this.run(this.mTake, this.pictures[0], { src: c.picture, margin: !!c.margin, under: c.under ?? BLACK });
       if (c.depth) {
         this.depths.reverse();
         this.run(this.mKeep, this.depths[0], { src: c.depth });
