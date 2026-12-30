@@ -1084,8 +1084,19 @@ Frame time from the button on `/jungle.html`, which timed both ways in one run. 
 | Ballroom, Dry | 0.1 / 0.1% | 27.0 / 31.0 | 0.41 / 0.41 | 0.03 / 0.03 | 1.6 / 1.6° |
 | Ballroom, Blocks | 0.3 / 0.3% | 11.8 / 12.6 | 0.54 / 0.53 | 0.05 / 0.05 | 1.6 / 1.6° |
 
-- **Frame time has not been measured on a real GPU.** On a CPU renderer, Ballroom at 640 x 360, a frame takes 8% less time in Dabs, 18% less in Swirl, 20% less in Contour and 2% less in Dabs at size 0.6. The marks fill more of their shape, so more buried paint is skipped, though there is 7-15% more paint on each pixel. The speed test on the lab page times both kinds in Dabs and Swirl.
 - The package grows from 57 to 243 KB compressed, nearly all of it the scans.
+
+Frame time on the M5 laptop at 1718 x 1222, 29 December, one run, both kinds of marks in the same run. Not timed on the RTX 4080.
+
+| Ballroom, ms (frames a second) | Made-up marks | Real marks |
+|---|---|---|
+| Dabs, first and again at the end | 11.0 (91) | 11.4 (88), 11.3 (89) |
+| Swirl | 15.4 (65) | 16.4 (61) |
+
+- **Real marks cost a little more:** about 3% in Dabs and 6% in Swirl. With one run, part of that may be chance.
+- **The CPU renderer pointed the wrong way.** There, at 640 x 360, frames took 8% less time in Dabs and 18% less in Swirl. A likely reason for the difference is the 7-15% more paint that is blended on each pixel, which weighs more on a real GPU. This was not isolated.
+- Everything at its usual settings still passes 60 fps, with real marks: Contour 15.0 ms (67), size 0.6 15.9 (63), "like Van Gogh" 14.8 (67). Swirl has the least to spare, 0.3 ms.
+- This run does not compare well with earlier ones. The unpainted scene took 3.8 ms, against 1.9-2.0 before, so the laptop was probably busy with something else for part of it.
 
 ## Ideas, not yet tried
 
