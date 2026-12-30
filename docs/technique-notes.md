@@ -1212,7 +1212,7 @@ What went wrong first: gaps between washes came out as white holes, and then as 
 - The score follows the strokes only. The grain of the paper, its rough margin and the dark line along strong edges are worked out on the screen. The first two are meant to stay put, like a real sheet.
 - Dabs in Ballroom and Glass, and Contour in Ballroom, are identical to the version before, pixel for pixel.
 - **Frame time has not been measured on a real GPU.** On a CPU renderer, Ballroom at 640 x 360 takes as long as Dabs (1.02 s) and less than Swirl (1.49) and Contour (1.40). It has fewer strokes, but blends more see-through paint, which can weigh more on a real GPU, as it did with real brush marks. The speed test on the lab page now includes it.
-- Still weak: clear glass gets a broken, jagged rim, and foregrounds without detail look slightly pebbled.
+- Still weak: clear glass gets a broken, jagged rim, or vanishes on a pale ground (one of the two in Flowers), and foregrounds without detail look slightly pebbled.
 
 ## Ideas, not yet tried
 
