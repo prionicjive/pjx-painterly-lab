@@ -11,6 +11,7 @@
 // Both end in the same finishing pass (paint relief, canvas, colour grade).
 import * as THREE from 'three';
 import type { PassTimer } from './gpu-timer.js';
+import { loadMarks } from './marks.js';
 import { COLORS, type Palette } from './reference.js';
 import { SHARP, Surfaces } from './surfaces.js';
 
@@ -43,6 +44,8 @@ export interface BrushStyle {
   /** How many pixels paint may spill past an edge. */
   loose: number;
   coverage: number;
+  /** 1 = strokes are cut from scans of real brush marks, 0 = from made-up ones. `dry` and `square` work on both. */
+  real: number;
   /** How much strokes differ in shape (round, flat, dragged, smeared) and size. 0 = all alike. Small shapes stay as they are. */
   variety: number;
 
@@ -228,6 +231,7 @@ export function pass(frag: string, uniforms: Values, n = 1): THREE.RawShaderMate
 /** Paints the colours it sees. */
 const PLAIN = {
   coverage: 1,
+  real: 1,
   variety: 0.5,
   mass: 0,
   lift: 0,
@@ -722,6 +726,25 @@ void main(){float k=floor(uv.x*4.),u=fract(uv.x*4.),row=floor(uv.y*4.),v=fract(u
     { dry: 0, square: 3 },
   );
 
+  // The same, cut from scans of real strokes (`marks.ts`). The scans hold how much light each bristle's ridge catches, and where
+  // there is paint.
+  const mMarks = pass(
+    `uniform sampler2D marks;uniform float dry,square;
+void main(){vec2 at=uv*4.,c=floor(at),f=at-c;float u=f.x,v=f.y*2.-1.;bool drag=c.y==2.,smear=c.y==3.;
+#define SCAN(p,half_,lod) textureLod(marks,vec2((c.x+clamp((p).x,.004,.996))*.25,(c.y+1.-clamp((p).y,.008,.992))*.125+half_),lod).r
+ float br=SCAN(f,0.,0.),a=SCAN(f,.5,0.);
+ // Rounder brushes lose their corners, along the bristles' own edge.
+ float r=pow(max(0.,1.-pow(abs(u*2.-1.),square*3.)),1./(square*3.));a*=1.-smoothstep(r-.1,r+.04,abs(v)+.25*(br-.5));
+ // Less paint: the bristles that carry least leave gaps first, more so towards the end.
+ float dr=drag?dry*.3:smear?dry*.3:dry;a*=mix(1.,smoothstep(-.12,.10,br-.72*dr*(.35+.65*u)+.05),step(.01,dr));
+ // Paint gathers along the sides. Where they are is read off the scan, because no two marks have the same outline.
+ float low=1.,high=0.;for(int i=0;i<32;i++){float y=(float(i)+.5)/32.;if(SCAN(vec2(u,y),.5,2.5)>.5){low=min(low,y);high=max(high,y);}}
+ float side=high>low?abs((f.y-low)/(high-low)*2.-1.):1.,ridge=smoothstep(.45,.95,side)*(smear?.6:.45);
+ float two=0.;for(int i=0;i<5;i++)two+=SCAN(vec2(mix(u,(float(i)+.5)*.2,.7),f.y),0.,2.5)*.2;   // whole bristles share a color
+ o0=vec4(br,clamp(.25+.55*br+ridge,0.,1.),smoothstep(.62,.3,.5+(two-.5)*2.2-.28*(u-.5)),a);}`,
+    { marks: t, dry: 0, square: 3 },
+  );
+
   // Route "post": anisotropic Kuwahara (Kyprianidis et al. 2009, polynomial weights 2010).
   const mKuw = pass(
     `uniform sampler2D ldr,flow;uniform vec2 res;uniform float radius;
@@ -906,6 +929,7 @@ void main(){o0=o1=uvec4(0u);ivec2 ij=ivec2(gl_FragCoord.xy);int L=layerOf(ij.y);
     mKeep,
     mUnder,
     mBrush,
+    mMarks,
     mKuw,
     mPost,
     mFinish,
@@ -1231,8 +1255,13 @@ export class Painter {
   private sinceReset = 0;
   /** What `scale` was judged to be, or 0 until something can be seen. */
   private judged = 0;
-  /** The `dry` and `square` that the brush texture was made with. */
-  private brushed = [NaN, NaN];
+  /** The `dry`, `square` and `real` that the brush texture was made with. */
+  private brushed = [NaN, NaN, NaN];
+  /** Scans of real brush marks, once they are decoded. Until then strokes use made-up ones. */
+  private marks: THREE.Texture | null = null;
+  /** Settles when the scans are ready. */
+  readonly ready: Promise<void>;
+  private gone = false;
   private wipe = true;
   /** The last frame's `viewProjection`. */
   private before = new THREE.Matrix4();
@@ -1317,6 +1346,13 @@ export class Painter {
         anisotropy: 4,
       }),
     );
+    this.ready = loadMarks().then(
+      (marks) => {
+        if (this.gone) marks.dispose();
+        else this.marks = marks;
+      },
+      () => {}, // strokes keep their made-up marks
+    );
     this.m = makeMaterials();
     ({
       sCount: this.sCount,
@@ -1335,6 +1371,8 @@ export class Painter {
 
   /** Free everything the painter keeps on the GPU. Do not use it afterwards. The renderer and the scenes are not touched. */
   dispose(): void {
+    this.gone = true;
+    this.marks?.dispose();
     this.r.domElement.removeEventListener('webglcontextrestored', this.restored);
     for (const t of [...this.rts, ...this.state, this.dressed, this.count, this.focus, this.tones, this.brush]) t.dispose();
     this.surfaces.dispose();
@@ -1344,7 +1382,7 @@ export class Painter {
   }
   /** The browser took the GPU away for a while. three.js makes the textures again, but empty. */
   private readonly restored = (): void => {
-    this.brushed = [NaN, NaN];
+    this.brushed = [NaN, NaN, NaN];
     this.repaint();
   };
 
@@ -1810,9 +1848,12 @@ export class Painter {
       coverage = p.coverage * this.thinner,
       { size: s, keep } = this.fitPool(Math.max(0.6, size), coverage, unit),
       rows = this.rows.slice(1);
-    if (this.brushed[0] !== p.dry || this.brushed[1] !== p.square) {
-      this.run(this.m.mBrush, this.brush, { dry: p.dry, square: p.square });
-      this.brushed = [p.dry, p.square];
+    const real = p.real > 0 && this.marks ? 1 : 0;
+    if (this.brushed[0] !== p.dry || this.brushed[1] !== p.square || this.brushed[2] !== real) {
+      const { dry, square } = p;
+      if (real) this.run(this.m.mMarks, this.brush, { marks: this.marks, dry, square });
+      else this.run(this.m.mBrush, this.brush, { dry, square });
+      this.brushed = [dry, square, real];
     }
     this.timer?.mark('Update strokes');
     const widthPx = 36 * s * unit,

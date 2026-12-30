@@ -103,7 +103,9 @@ Each step, a stroke:
 
 An empty slot tries four random places and starts a stroke at the one that is thinnest. `mCount` leaves out strokes that something has just passed in front of. It reads `mNear` first, because every stroke goes through it and most are not covered. It also tries twelve for canvas left bare in the last frame, read from the alpha of `paint`, because the count misses strips narrower than a cell. Those strokes start half laid.
 
-A new stroke also gets a shape (round, flat, dragged or smeared: the four rows of the `mBrush` texture, whose cells are twice as long as wide, like most strokes) and a size, from `make` in `mUpdate`, and keeps both for life. `variety` sets how far they differ. Both even out as `flow.w` goes from 0.9 to 2.2, so shapes with detail are painted as before.
+A new stroke also gets a shape (round, flat, dragged or smeared: the four rows of the brush texture, whose cells are twice as long as wide, like most strokes) and a size, from `make` in `mUpdate`, and keeps both for life. `variety` sets how far they differ. Both even out as `flow.w` goes from 0.9 to 2.2, so shapes with detail are painted as before.
+
+**The brush texture** has four marks of each shape. Red is the bristles, green how high the paint stands, blue where the second color goes and alpha where there is paint. It is drawn once, and again when `dry`, `square` or `real` changes. With `real` at 1, `mMarks` cuts it from scans of real strokes (`src/marks.webp`: bristles in the upper half, cover in the lower). With `real` at 0, and in the moment before the scans are decoded, `mBrush` makes the marks up from noise. `painter.ready` settles when the scans are there. `tools/brush-marks.mjs` finds the strokes on a scanned sheet, straightens them and writes `src/marks.webp`; `PICK` in it chooses which ones.
 
 ## What a style decides
 

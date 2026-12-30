@@ -102,6 +102,7 @@ async function measure({ scene, style, like, size, set, view, given, effects, qu
     { renderer, painter, camera, ctl, st, THREE } = lab,
     ids = painter.surfaces?.ids ?? painter.ids; // an older checkout keeps them in the painter itself
   lab.hold(true);
+  await painter.ready; // an older checkout has no scans of brush marks to wait for
   await new Promise((r) => setTimeout(r, 200)); // let the page's own resize settle first
   st.view = view;
   lab.setLevel?.(5 - quality); // the page may have lowered it by itself, and an older checkout has none

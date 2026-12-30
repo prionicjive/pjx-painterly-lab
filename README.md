@@ -14,6 +14,7 @@ npm run check    # what to run before pushing
 
 - `src/surfaces.ts`: finds the surfaces of any scene and how they moved.
 - `src/painter.ts`: the renderer. It reads only colour, world position, normal and surface motion, so scenes need no setup.
+- `src/marks.ts`, `src/marks.webp`: 16 scanned brush marks that strokes are cut from. `tools/brush-marks.mjs` makes them from sheets of painted strokes.
 - `src/reference.ts`, `src/paintings.ts`: study a picture of a painting, so that a scene can be painted like it.
 - `src/steps.ts`: finds the scene behind a picture that a page draws in several steps.
 - `src/painterly.ts`, `src/index.ts`: what other projects import. It wraps the painter and looks after size, timing and quality.
