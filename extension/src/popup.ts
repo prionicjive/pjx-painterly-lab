@@ -13,7 +13,7 @@ async function ask<T>(func: () => T): Promise<NonNullable<T>[]> {
   return found.map((f) => f.result as T).filter((x): x is NonNullable<T> => x != null);
 }
 
-if (!own || !tab?.id) say('Open a page with a three.js game or scene first.');
+if (!own || !tab?.id) say('Open a page with a game or 3D scene first.');
 else {
   const host = new URL(tab.url!).host,
     on = host in (await sites()),
@@ -23,26 +23,26 @@ else {
   main.textContent = on ? 'Stop painting this site' : 'Paint this site';
   if (on) {
     const all = await ask(() => (globalThis as unknown as { pjxPainterly?: { status(): Status } }).pjxPainterly?.status() ?? null),
-      rank: Status['state'][] = ['painting', 'original', 'failed', 'loading', 'webgpu', 'waiting'],
+      rank: Status['state'][] = ['painting', 'original', 'failed', 'loading', 'waiting'],
       best = all.sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state))[0],
-      three = best?.three ? ` It uses three.js 0.${best.three}.` : '';
+      three = best?.three ? ` It uses three.js 0.${best.three}.` : '',
+      flat = best?.flat ? ' There is no three.js scene to hold on to, so the paint is less steady when you walk.' : '';
     say(
       !best
         ? 'Reload the page to start painting.'
         : {
-            painting: 'Painting.' + three,
+            painting: 'Painting.' + three + flat,
             original: 'Showing the original.' + three,
             failed: 'This page could not be painted. ' + best.why + three,
             loading: 'Getting the brushes ready.',
-            webgpu: 'This page draws with WebGPU, which cannot be painted yet.',
-            waiting: 'No three.js drawing found yet. If the game has not started, start it. If it runs in a frame from another site, turn this off and on again once it is running.',
+            waiting: 'No game or 3D picture found yet. If the game has not started, start it. If it runs in a frame from another site, turn this off and on again once it is running.',
           }[best.state],
     );
     $('panel').hidden = !(best && ['painting', 'original'].includes(best.state));
   } else {
     // Allowed for this tab alone, by the click that opened this.
     const [three] = await ask(() => (window as unknown as { __THREE__?: string }).__THREE__ ?? null);
-    say(three ? `This page uses three.js 0.${parseInt(three)}.` : 'No three.js seen on this page so far. It may be in a frame, or load later.');
+    say(three ? `This page uses three.js 0.${parseInt(three)}.` : 'No three.js seen here so far. Other games that draw on a canvas can be painted too, but less steadily.');
   }
   // Games often sit in a frame from another address, as on itch.io. Chrome has to allow those too.
   const frames = (await ask(() => [...document.querySelectorAll('iframe')].map((f) => f.src))).flat(),

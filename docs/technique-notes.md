@@ -1159,7 +1159,19 @@ What is not known:
 
 - **Frame time on a real GPU.** Nothing was changed in how a frame is painted, so it should cost what `Painterly.paint` costs. Pages before 0.170 borrow every material's shader, which may cost more.
 - Live sites, which the cloud machine could not reach, and Chrome's own question for access, which a script cannot answer.
-- Pages that draw with WebGPU or in a worker are not painted. The painter also cannot tell a score drawn inside the 3D picture from the scene.
+- Pages that draw with WebGPU or in a worker have no scene to paint from; see "Any canvas". The painter also cannot tell a score drawn inside the 3D picture from the scene.
+
+## Any canvas
+
+30 December 2026. The extension now also paints games that three.js did not draw. It copies the page's largest canvas at the end of each frame, paints that picture alone, as for a shared window, and lays the result exactly over the canvas. Labels and buttons on top of the canvas stay sharp.
+
+- **When to copy.** Browsers empty a WebGL canvas once it has been shown, so the copy has to happen in the same frame that the page draws. The page's draw calls tell whether there is anything new.
+- **What worked**, in Chromium without a GPU, 640 x 360: small scenes in Babylon.js, PlayCanvas and Phaser, three.js 0.120, which is too old for the scene route, three.js's `WebGPURenderer` where it falls back to WebGL, plain WebGL and 2D canvases, one drawn by a worker, one that is drawn once and never again, one that is bordered, turned and scaled, and one that fills the screen.
+- **What cannot work:** a canvas with pictures from another site on it, which Chrome lets nobody read. The original then stays, and the button says why.
+- **Of canvases on top of each other** only the lowest is painted.
+- **WebGPU is not known.** Chromium without a GPU shows and copies nothing but empty pictures of such a canvas, though the drawing itself is right. After 8 empty looks the original comes back. It has to be tried on a real GPU.
+- How steadily it holds was not measured again. Nothing changed in how a picture is painted, so "Steadier paint from a finished picture" should apply: about as good as a scene when the camera turns, weaker when it walks.
+- **Frame time has not been measured.** On top of painting it copies the game's picture between two WebGL contexts.
 
 ## Ideas, not yet tried
 

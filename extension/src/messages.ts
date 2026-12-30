@@ -2,6 +2,9 @@
 export const OUT = 'pjx-painterly-out',
   IN = 'pjx-painterly-in';
 
+/** Not a version of three.js. */
+export const PICTURE = 0;
+
 /** What a person has chosen for one site. */
 export interface Settings {
   painted: boolean;
@@ -12,13 +15,15 @@ export interface Settings {
   tweaks: Record<string, number>;
 }
 export interface FromPage {
-  /** Asks for the painter, for this version of three.js. */
+  /** Asks for the painter, for this version of three.js, or `PICTURE` for the one that needs no three.js on the page. */
   painter?: number;
   save?: Settings;
 }
 /** What the popup reads from each frame. */
 export interface Status {
-  state: 'waiting' | 'webgpu' | 'loading' | 'painting' | 'original' | 'failed';
+  state: 'waiting' | 'loading' | 'painting' | 'original' | 'failed';
   three: number;
+  /** Painted from the finished picture alone, not from a three.js scene. */
+  flat: boolean;
   why: string;
 }
