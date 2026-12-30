@@ -20,13 +20,17 @@
     "build": "tsc && vite build && npm run build:play",
     "preview": "vite preview",
     "build:play": "vite build --config vite.lib.config.ts --outDir dist/lib --sourcemap false",
-    "check": "tsc --noEmit && vite build && npm run build:play && npm run build:lib",
+    "check": "tsc --noEmit && vite build && npm run build:play && npm run build:lib && npm run build:extension",
     "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json",
+    "build:extension": "tsc -p tsconfig.extension.json && node tools/build-extension.mjs",
     "prepare": "npm run build:lib"
   },
   "devDependencies": {
+    "@types/chrome": "^0.3.10",
     "@types/three": "~0.180.0",
     "three": "~0.180.0",
+    "three-170": "npm:three@~0.170.0",
+    "three-188": "npm:three@~0.188.0",
     "typescript": "~5.7.2",
     "vite": "^6.4.6"
   },

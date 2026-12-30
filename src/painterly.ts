@@ -46,6 +46,13 @@ export class Painterly {
   /** No scene was found behind the picture, so it is painted from the picture alone. */
   private blind = false;
   private sure = 0;
+  /** The surfaces behind the last picture. */
+  private known: Omit<Frame, 'picture'> | null = null;
+  /** For `follow`: the size of the canvas and the milliseconds since the last frame when the page began to draw. */
+  private readonly was = new THREE.Vector2();
+  private pace = 0;
+  /** What went wrong since `follow`, for `finish` to throw. */
+  private trouble: { e: unknown } | null = null;
   private disposed = false;
 
   /** Throws if the device cannot render to float textures. Then go on using `renderer.render`. */
@@ -65,6 +72,11 @@ export class Painterly {
   /** Brush, color and canvas settings. Change them at any time. */
   get settings(): PaintSettings {
     return this.painter.p;
+  }
+
+  /** The level of quality now, from 1 to 5, which is full. */
+  get level(): number {
+    return LEVELS.length - (this.quality === 'auto' ? this.auto.level : FIXED[this.quality]);
   }
 
   /** Which objects to leave unpainted, or null to paint all. Change it at any time. */
@@ -123,32 +135,114 @@ export class Painterly {
    * anything that should not be painted, such as buttons, after this. `seconds` is as for `render`.
    */
   paint(draw: () => void, seconds?: number): void {
-    const { painter, renderer, size } = this;
+    const { renderer, size } = this;
     if (renderer.getRenderTarget()) throw new Error('Painterly.paint works only on the canvas, not in a render target.');
     const ms = this.begin(null);
     if (!ms) return draw();
-    const steps = (this.steps ??= new Steps(renderer, painter.spare)),
-      was = size.clone();
-    let known: Omit<Frame, 'picture'> | null = null;
-    const { drawn, found } = steps.watch(draw, (scene, camera, first) => {
-      known = painter.look(scene, camera, first);
+    const was = size.clone();
+    this.known = null;
+    this.over(this.watcher().watch(draw, this.look), was, seconds ?? ms / 1000);
+  }
+
+  /**
+   * For when there is no function to wrap, as when painting someone else's page from outside: watches all that the page draws
+   * from now on. Call `finish` once the page has drawn its frame, and `follow` again right after it. `on` is false to stop watching.
+   */
+  follow(on = true): void {
+    if (this.steps?.watching) this.steps.stop(false);
+    if (!on) return;
+    this.pace = 0;
+    this.known = null;
+    this.trouble = null;
+    // This runs within the page's own drawing, which must go on whatever happens here.
+    const safely = (what: () => void) => {
+      try {
+        what();
+      } catch (e) {
+        this.trouble ??= { e };
+      }
+    };
+    this.watcher().start(
+      (...a) => safely(() => this.look(...a)),
+      // Not before the page draws, because the canvas may still get another size.
+      () =>
+        safely(() => {
+          this.pace = this.begin(null);
+          this.was.copy(this.size);
+        }),
+    );
+  }
+
+  /** Paints what the page has drawn since `follow`. Returns whether it drew anything on the canvas. */
+  finish(): boolean {
+    let drawn = false;
+    this.keeping(() => {
+      const drew = this.watcher().stop();
+      if (this.trouble) throw this.trouble.e;
+      if (this.pace) this.over(drew, this.was, this.pace / 1000);
+      ({ drawn } = drew);
     });
-    renderer.setRenderTarget(null);
+    return drawn;
+  }
+
+  /**
+   * Paints the last picture of `paint` or `finish` once more. The canvas takes about 2 seconds to fill, so this is for pages
+   * that draw only when something changes.
+   */
+  again(seconds?: number): void {
+    const { renderer, size } = this,
+      was = size.clone();
+    if (!this.canvas || !renderer.getDrawingBufferSize(size).equals(was)) return;
+    const ms = this.begin(null);
+    if (!ms) return;
+    this.keeping(() => {
+      this.known = null;
+      if (this.blind || this.steps?.again()) this.cover(seconds ?? ms / 1000, false);
+    });
+  }
+  /** The page may have a render target in use between its frames. */
+  private keeping(what: () => void): void {
+    const { renderer: r } = this,
+      was = [r.getRenderTarget(), r.getActiveCubeFace(), r.getActiveMipmapLevel()] as const;
+    try {
+      what();
+    } finally {
+      r.setRenderTarget(...was);
+    }
+  }
+
+  private watcher(): Steps {
+    return (this.steps ??= new Steps(this.renderer, this.painter.spare));
+  }
+  /** What `Steps` calls for each scene it finds. */
+  private readonly look = (scene: THREE.Scene, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, first: boolean): void => {
+    this.known = this.painter.look(scene, camera, first);
+  };
+  /** Paint over what the page drew. */
+  private over({ drawn, found }: { drawn: boolean; found: boolean }, was: THREE.Vector2, dt: number): void {
+    const { painter, renderer, size } = this;
     if (!drawn || !renderer.getDrawingBufferSize(size).equals(was)) return; // nothing new, or resized on the way
     this.sure = found ? this.sure + 1 : 0;
     if (!found !== this.blind && (!found || this.sure >= SURE || !painter.frame)) this.start(!found);
-    const picture = this.copy(),
-      dt = seconds ?? ms / 1000,
+    renderer.setRenderTarget(null);
+    this.copy();
+    this.cover(dt, true);
+  }
+  /** Paint the copy of the canvas. `fresh`: it is a new picture. */
+  private cover(dt: number, fresh: boolean): void {
+    const { painter, renderer, known } = this,
+      picture = this.canvas!,
       // The page may draw in a part of its canvas, but the painting fills it.
       view = renderer.getViewport(new THREE.Vector4()),
       cut = renderer.getScissorTest(),
       whole = renderer.getSize(new THREE.Vector2());
+    renderer.setRenderTarget(null);
     renderer.setViewport(0, 0, whole.x, whole.y);
     renderer.setScissorTest(false);
     if (known && !this.blind) painter.paintOver(picture, known, dt);
     else {
       this.reader ??= new FrameReader(renderer);
-      painter.paintFrame(this.reader.read({ picture }, painter.w, painter.h), dt);
+      painter.paintFrame(this.reader.read({ picture, fresh }, painter.w, painter.h), dt);
     }
     renderer.setRenderTarget(null);
     renderer.setViewport(view);
@@ -178,7 +272,7 @@ export class Painterly {
   }
 
   /** What is on the canvas now. */
-  private copy(): THREE.Texture {
+  private copy(): void {
     const { renderer, size } = this,
       { width, height } = (this.canvas?.image ?? {}) as { width?: number; height?: number };
     if (width !== size.x || height !== size.y) {
@@ -191,7 +285,6 @@ export class Painterly {
       }
     }
     renderer.copyFramebufferToTexture(this.canvas!);
-    return this.canvas!;
   }
 
   /** Free everything it keeps on the GPU, when you no longer need it. Your renderer and scenes are not touched. */

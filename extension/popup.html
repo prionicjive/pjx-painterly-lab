@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Painterly</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        width: 260px;
+        margin: 0;
+        padding: 14px;
+        font: 14px/1.45 system-ui, sans-serif;
+      }
+      h1 {
+        margin: 0;
+        font-size: 15px;
+      }
+      p {
+        margin: 6px 0 0;
+      }
+      #host {
+        opacity: 0.7;
+        overflow-wrap: anywhere;
+      }
+      button {
+        width: 100%;
+        margin-top: 10px;
+        padding: 8px;
+        font: inherit;
+        border: 1px solid #8886;
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+      }
+      #main {
+        border-color: #b5482e;
+        background: #b5482e;
+        color: #fff;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Painterly</h1>
+    <p id="host"></p>
+    <p id="say" role="status"></p>
+    <button id="main" hidden></button>
+    <button id="panel" hidden>Show the controls on the page</button>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

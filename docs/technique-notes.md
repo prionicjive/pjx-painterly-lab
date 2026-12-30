@@ -1134,6 +1134,33 @@ Frame time on the M5 laptop at 1718 x 1222, 29 December, one run, both ways in t
 - **Swirl takes 10% less time.** That wins back more than real marks cost it (1.0 ms in the run before). With one run, part of it may be chance, but the old way took the same 16.4 ms as in that run.
 - Everything at its usual settings passes 60 fps. Swirl (68), Contour (67), "like Van Gogh" (67) and size 0.6 (65) now have about as much to spare.
 
+## Other people's pages
+
+30 December 2026. A Chrome extension (`extension/`) paints three.js pages that know nothing of it. three.js announces every renderer to its developer tools, so nothing has to be found by guessing.
+
+- **Versions.** Painter and page have to agree on what three.js does inside. With the painter on three.js 0.180, a page on 0.188 fails (`determinantAffine is not a function`). Three painters are enough: 0.170 for pages up to 0.171, 0.180 up to 0.181, and 0.188 from 0.182 on.
+- **Older pages.** With a few stand-ins (`extension/src/older.ts`), the painter on 0.170 paints pages from 0.128 on. 0.125 does not work.
+
+A small scene with shadows, copies and a custom shader, 480 x 270, Dabs, 34 frames in a browser without a GPU. The pages before 0.172 also had a texture and glass.
+
+| The page's three.js | Tried | Bare canvas |
+|---|---|---|
+| 0.128 to 0.148 | 14 of the versions | 0.0-0.8% |
+| 0.150 to 0.171 | all | 0.0-0.3% |
+| 0.172 to 0.188 | all | 0.0-0.5% |
+
+The extension itself, in Chromium (`tools/extension-check.mjs`), painted these without an error:
+
+- pages on 0.170, 0.180 and 0.188, with effects, in a frame from another address, and with security rules that forbid everything but the page's own files
+- a page that draws once and then stands still. It needs `Painterly.again`, or the canvas would stay almost bare
+- three.js's own `games_fps` and `webgl_postprocessing_unreal_bloom`, and Jungle Trail, all untouched
+
+What is not known:
+
+- **Frame time on a real GPU.** Nothing was changed in how a frame is painted, so it should cost what `Painterly.paint` costs. Pages before 0.170 borrow every material's shader, which may cost more.
+- Live sites, which the cloud machine could not reach, and Chrome's own question for access, which a script cannot answer.
+- Pages that draw with WebGPU or in a worker are not painted. The painter also cannot tell a score drawn inside the 3D picture from the scene.
+
 ## Ideas, not yet tried
 
 - Port to WebGPU. Compute shaders for updating strokes would not help speed much; see the timings above.
