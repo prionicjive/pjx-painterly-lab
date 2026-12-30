@@ -108,8 +108,10 @@ const PAGES = {
     <header>The Daily Test</header><main>${['Storm clears as harbor reopens to small boats', 'Bakers count on a warm spring', 'City plants its thousandth tree', 'A quiet win for the night buses', 'What the river gave back', 'Five soups for a cold week', 'The clock tower is right again', 'Old maps, new walks', 'Library stays open late']
       .map((t, i) => `<article><img src="/pictures/${i}"><h${i ? 2 : 1}><a href="#story${i}">${t}</a></h${i ? 2 : 1}><p>Neighbors met on Tuesday to talk it over, and most went home content. The rest stayed for tea, a second vote and a long look at the plans.</p></article>`)
       .join('')}</main>`,
+  busy: null, // the same page, with a frame that never finishes loading, as ads can do
   frame: null, // the first page, in a frame from another address
 };
+PAGES.busy = PAGES.whole + '<iframe src="/never" style="position:absolute;top:2000px"></iframe>';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.glb': 'model/gltf-binary' };
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x'),
@@ -123,6 +125,7 @@ const server = createServer((req, res) => {
       const all = readdirSync(join(root, 'public/paintings')).filter((f) => f.endsWith('.jpg'));
       return send('image/jpeg', readFileSync(join(root, 'public/paintings', all[+path.slice(10) % all.length])));
     }
+    if (path === '/never') return void res.writeHead(200, { 'content-type': 'text/html' }).write('<p>An ad');
     if (path === '/dot.svg') return send('image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
     const name = path.slice(1);
     if (!arg.serve && name === 'frame')
@@ -189,7 +192,7 @@ async function check(name) {
     tab.on('console', (m) => ['error', 'warning'].includes(m.type()) && heard(m.text()));
     worker.on('console', (m) => m.type() === 'error' && heard(m.text()));
     const address = arg.url || `http://localhost:${server.address().port}/${arg.serve ? arg.path : name}`;
-    await tab.goto(address, { timeout: 180_000 });
+    await tab.goto(address, { timeout: 180_000, waitUntil: name === 'busy' ? 'domcontentloaded' : 'load' });
     await wait(1);
 
     // The popup, opened as a page of its own and told which tab it belongs to.
@@ -205,7 +208,7 @@ async function check(name) {
       return p;
     };
     let p = await popup();
-    if (name === 'whole' || arg.whole) return { name, ...(await tryWhole(tab, blank, p, popup, name)), problems: [...problems] };
+    if (['whole', 'busy'].includes(name) || arg.whole) return { name, ...(await tryWhole(tab, blank, p, popup, name)), problems: [...problems] };
     const before = await p.textContent('#say');
     if (arg.set) await worker.evaluate((set) => chrome.storage.local.set(set), { [`look:${new URL(address).host}`]: JSON.parse(arg.set) });
     await Promise.all([tab.waitForEvent('load', { timeout: 180_000 }), p.click('#main')]);

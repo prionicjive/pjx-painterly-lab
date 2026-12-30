@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Painterly",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Paints games, 3D scenes and whole web pages with live brushstrokes, where you choose.",
   "minimum_chrome_version": "119",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
