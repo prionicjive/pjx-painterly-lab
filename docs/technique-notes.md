@@ -1120,8 +1120,19 @@ Fragments worked out for each pixel in Ballroom, one still at 800 x 450. "Solid 
 | Valley | 0.1 / 0.1% | 131,000 / 111,000 | 44.6 / 32.8 | 0.45 / 0.47 | 0.02 / 0.01 | 1.9 / 2.6° |
 | Portrait | 0.0 / 0.0% | 86,000 / 74,000 | 44.1 / 30.9 | 0.46 / 0.47 | 0.05 / 0.04 | not measured |
 
-- Frame time has not been measured on a real GPU. The speed test has a row "no strokes left out" for it.
+- In the half-speed video of Ballroom, a small red speck showed now and then in the dark shadow on the wall.
 - Contour and "like Van Gogh" also have long strokes. They were left as they are.
+
+Frame time on the M5 laptop at 1718 x 1222, 29 December, one run, both ways in the same run. Not timed on the RTX 4080.
+
+| Ballroom, Swirl | ms (frames a second) |
+|---|---|
+| No strokes left out, as before | 16.4 (61) |
+| With `sparse` | 14.8 (68) |
+| With `sparse` and made-up marks | 13.9 (72) |
+
+- **Swirl takes 10% less time.** That wins back more than real marks cost it (1.0 ms in the run before). With one run, part of it may be chance, but the old way took the same 16.4 ms as in that run.
+- Everything at its usual settings passes 60 fps. Swirl (68), Contour (67), "like Van Gogh" (67) and size 0.6 (65) now have about as much to spare.
 
 ## Ideas, not yet tried
 
